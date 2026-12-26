@@ -288,7 +288,8 @@ static volatile int buzzer_on = 0;   // parked
 static volatile int aud_underruns, aud_peak_milli, aud_wr_fail;
 static volatile float aud_speed;     // 0..1 normalized flight speed
 static volatile int aud_flying;
-static volatile int ev_zap, ev_whoosh, ev_crash, ev_pickup, ev_clear, ev_boost, ev_beep;
+static volatile int ev_zap, ev_whoosh, ev_crash, ev_pickup, ev_clear, ev_boost, ev_beep, ev_sting;
+static volatile int aud_combo; static volatile float aud_hull = 100;
 static volatile int ev_beep_freq = 880;
 static uint32_t aud_rng = 22222u;
 static inline float aud_noise(void) {
@@ -298,8 +299,9 @@ static inline float aud_noise(void) {
 static inline float soft_clip(float x) { return x / (1.0f + fabsf(x)); }
 static float eng_ph, eng_ph2, wind_lp, wind_lp2, master_ramp, aud_spd_sm;
 static float zp_env, zp_ph, wh_env, wh_lp, cr_env, cr_ph, pk_env, pk_ph, bp_env, bp_ph, bo_env, bo_lp;
-static int seen_zap, seen_whoosh, seen_crash, seen_pickup, seen_clear, seen_boost, seen_beep;
-static int fan_idx, fan_timer;
+static int seen_zap, seen_whoosh, seen_crash, seen_pickup, seen_clear, seen_boost, seen_beep, seen_sting;
+static int sting_idx = 3, sting_timer, heart_timer; static float heart_env, heart_ph;
+static int fan_idx = 5, fan_timer;
 static const float fan_notes[5] = {587.3f, 739.99f, 880.0f, 1174.7f, 1479.98f};
 static void audio_engine_init(void) { master_ramp = 0; }
 static void audio_render(float *out, int n) {
@@ -310,6 +312,7 @@ static void audio_render(float *out, int n) {
     if (ev_clear != seen_clear) { seen_clear = ev_clear; fan_idx = 0; fan_timer = 0; }
     if (ev_boost != seen_boost) { seen_boost = ev_boost; bo_env = 1.0f; }
     if (ev_beep != seen_beep) { seen_beep = ev_beep; bp_env = 0.8f; bp_ph = 0; }
+    if (ev_sting != seen_sting) { seen_sting = ev_sting; sting_idx = 0; sting_timer = 0; }
     for (int i = 0; i < n; i++) {
         float s = 0;
         aud_spd_sm += (aud_speed - aud_spd_sm) * 0.0006f;
@@ -350,7 +353,7 @@ static void audio_render(float *out, int n) {
             cr_env *= 0.99965f;
         }
         if (pk_env > 0.002f) { // pickup chirp up
-            float f = 880.0f + (1.0f - pk_env) * 1320.0f;
+            float f = 760.0f + (aud_combo > 24 ? 24 : aud_combo) * 38.0f + (1.0f - pk_env) * 1100.0f;
             pk_ph += f / AUD_SR; if (pk_ph >= 1) pk_ph -= 1;
             s += sinf(pk_ph * TAU_F) * pk_env * 0.34f;
             pk_env *= 0.99945f;
@@ -359,6 +362,21 @@ static void audio_render(float *out, int n) {
             bp_ph += ev_beep_freq / AUD_SR; if (bp_ph >= 1) bp_ph -= 1;
             s += sinf(bp_ph * TAU_F) * bp_env * 0.30f;
             bp_env *= 0.9992f;
+        }
+        if (sting_idx < 3) { // sector-event sting: rising triad
+            if (--sting_timer <= 0) {
+                sting_timer = (int)(AUD_SR * 0.11f);
+                ev_beep_freq = (int)fan_notes[sting_idx * 2 > 4 ? 4 : sting_idx * 2];
+                sting_idx++; bp_env = 0.85f; bp_ph = 0;
+            }
+        }
+        if (aud_flying && aud_hull < 30 && aud_mode != 2) { // low-hull heartbeat
+            if (--heart_timer <= 0) { heart_timer = (int)(AUD_SR * 0.85f); heart_env = 1.0f; }
+        }
+        if (heart_env > 0.002f) {
+            heart_ph += 52.0f / AUD_SR; if (heart_ph >= 1) heart_ph -= 1;
+            s += sinf(heart_ph * TAU_F) * heart_env * 0.55f;
+            heart_env *= 0.99955f;
         }
         if (fan_idx < 5) {
             if (--fan_timer <= 0) {
@@ -587,8 +605,8 @@ static void blit_tube(float dist_m, int dx, int dy) {
 static float proj_r(float z) { return 176.0f / (1.0f + z * 0.055f); }
 // ---------- game state ----------
 enum { ST_TITLE, ST_HOWTO, ST_INTRO, ST_PLAY, ST_OVER, ST_CLEAR, ST_UNLOCK };
-enum { OB_LASER, OB_WALL, OB_SPOKE, OB_MINE, OB_IRIS, OB_ARC, OB_BLOCKER };
-enum { PU_SHIELD, PU_SLOW, PU_GHOST, PU_MAGNET, PU_REPAIR, PU_2X };
+enum { OB_LASER, OB_WALL, OB_SPOKE, OB_MINE, OB_IRIS, OB_ARC, OB_BLOCKER, OB_DRONE };
+enum { PU_SHIELD, PU_SLOW, PU_GHOST, PU_MAGNET, PU_REPAIR, PU_2X, PU_BOMB };
 #define MAX_OB 24
 #define MAX_PICK 40
 #define MAX_PART 220
@@ -619,6 +637,9 @@ static int attract, detents_sec;
 static float touch_down_t; static int touch_held, brake_active;
 static float warn_t, zap_cd;
 static int run_banked, last_bank, clear_bonus;
+static int combo, best_combo; static float combo_t, overdrive_t, trail_acc;
+static int event_stage, ob_spawn_ct; static float last_gap_a; static int have_last_gap;
+static int combo_level(void) { int l = combo / 8; return l > 4 ? 4 : l; }
 static void haptic(uint8_t effect, int min_gap_ms);
 static void show_banner(const char *s) { snprintf(banner, sizeof(banner), "%s", s); banner_t = 1.8f; }
 static void osd(const char *s, float t) { snprintf(osd_text, sizeof(osd_text), "%s", s); osd_until = t + 1.8f; }
@@ -650,7 +671,7 @@ static const unlock_t unlocks[8] = {
 static int unlock_sel;
 static int score_mult(void) { return (owned_mask & (1 << 6)) ? 3 : 2; } // x1.5 via /2 math below
 static void add_score(int base) {
-    int v = base;
+    int v = base + base * combo_level() / 4; // combo streak: up to +100%
     if (owned_mask & (1 << 6)) v = v * 3 / 2;
     if (x2_t > 0) v *= 2;
     score += v;
@@ -692,8 +713,8 @@ static void spawn_obstacle(float z) {
         // mix ramps with sector: early laser/wall/mine, later all
         if (lv == 0)      o->type = roll < 0.42f ? OB_LASER : roll < 0.72f ? OB_WALL : OB_MINE;
         else if (lv == 1) o->type = roll < 0.34f ? OB_LASER : roll < 0.58f ? OB_WALL : roll < 0.78f ? OB_MINE : OB_ARC;
-        else if (lv == 2) o->type = roll < 0.28f ? OB_LASER : roll < 0.48f ? OB_WALL : roll < 0.64f ? OB_MINE : roll < 0.82f ? OB_SPOKE : OB_ARC;
-        else { o->type = (int)(rndf() * 7); if (o->type > 6) o->type = 6; }
+        else if (lv == 2) o->type = roll < 0.26f ? OB_LASER : roll < 0.44f ? OB_WALL : roll < 0.58f ? OB_MINE : roll < 0.74f ? OB_SPOKE : roll < 0.88f ? OB_ARC : OB_DRONE;
+        else { o->type = (int)(rndf() * 8); if (o->type > 7) o->type = 7; }
         o->angle = rndf() * TAU_F - PI_F;
         switch (o->type) {
         case OB_LASER: case OB_IRIS: o->width = LV()->gap_half * (0.92f + rndf() * 0.2f); break;
@@ -703,7 +724,25 @@ static void spawn_obstacle(float z) {
         case OB_ARC: o->width = 0.75f + rndf() * 0.6f; break;
         case OB_SPOKE: o->width = (lv >= 3 && rndf() < 0.45f) ? 3 : 2;
                        o->rot = (rndf() < 0.5f ? -1 : 1) * (0.35f + rndf() * 0.45f + lv * 0.05f); break;
+        case OB_DRONE: o->width = 0.34f; o->rot = 0.50f + lv * 0.07f; break; // seek rate rad/s
         }
+        // spawn director: consecutive gaps stay reachable at sector speed,
+        // first three obstacles of a run are gentler (fair opener)
+        if (ob_spawn_ct < 3) {
+            if (o->type == OB_LASER || o->type == OB_IRIS) o->width *= 1.28f;
+            else o->width *= 0.78f;
+        }
+        float gap_a = ob_gap_center(o);
+        if (have_last_gap) {
+            float jump = ang_diff(gap_a, last_gap_a);
+            float max_jump = 2.05f;
+            if (jump > max_jump || jump < -max_jump) {
+                float adj = (jump > 0 ? max_jump : -max_jump) - jump;
+                o->angle = ang_wrap(o->angle + adj);
+                gap_a = ob_gap_center(o);
+            }
+        }
+        last_gap_a = gap_a; have_last_gap = 1; ob_spawn_ct++;
         return;
     }
 }
@@ -724,7 +763,7 @@ static void spawn_pick(float z) {
         for (int i = 0; i < MAX_PICK; i++) if (!picks[i].alive) {
             picks[i].alive = 1; picks[i].kind = 2; picks[i].z = z;
             picks[i].angle = rndf() * TAU_F - PI_F;
-            picks[i].ptype = (int)(rndf() * 6); if (picks[i].ptype > 5) picks[i].ptype = 5;
+            picks[i].ptype = (int)(rndf() * 7); if (picks[i].ptype > 6) picks[i].ptype = 6;
             break;
         }
     }
@@ -739,6 +778,8 @@ static void reset_field(int attract_mode) {
     shield_t = (owned_mask & (1 << 3)) && !attract_mode ? 9999 : 0;
     ghost_t = slow_t = magnet_t = x2_t = 0;
     spawn_z = 70; pick_z = 45; run_banked = 0; last_bank = 0; clear_bonus = 0;
+    combo = 0; best_combo = 0; combo_t = 0; overdrive_t = 0; event_stage = 0;
+    ob_spawn_ct = 0; have_last_gap = 0; trail_acc = 0;
     for (float z = 70; z < 150; z += LV()->gap_z) spawn_obstacle(z);
     spawn_z = 150;
     for (float z = 45; z < 150; z += 34) spawn_pick(z);
@@ -775,6 +816,18 @@ static void apply_powerup(int pt) {
     case PU_MAGNET: magnet_t = 8.0f; show_banner("MAGNET"); break;
     case PU_REPAIR: hull = clampf(hull + 35, 0, hull_max); show_banner("HULL +35"); break;
     case PU_2X: x2_t = 10.0f; show_banner("SCORE x2"); break;
+    case PU_BOMB: { // nova bomb: clears every obstacle inside 75m
+        int cleared = 0;
+        for (int i = 0; i < MAX_OB; i++) if (obs[i].alive && obs[i].z < 75) {
+            float ro = proj_r(obs[i].z < 0 ? 0 : obs[i].z) * 0.86f;
+            burst(CX + ro * cosf(obs[i].angle), CY + ro * sinf(obs[i].angle),
+                  16, 255, 190, 90, 170);
+            obs[i].alive = 0; cleared++;
+        }
+        flash_t = 0.8f; shake_t = 0.55f; ev_crash++; ev_boost++;
+        add_score(cleared * 60);
+        show_banner("NOVA BOMB!");
+        break; }
     }
     add_score(75);
 }
@@ -789,13 +842,13 @@ static void hit_obstacle(const ob_t *o) {
     if (invuln_t > 0) return;
     if (shield_t > 0) {
         shield_t = 0; invuln_t = 1.4f; shake_t = 0.5f; flash_t = 0.7f;
-        show_banner("SHIELD DOWN"); ev_crash++; haptic(14, 0);
+        combo /= 2; show_banner("SHIELD DOWN"); ev_crash++; haptic(14, 0);
         float sx = CX + 148 * cosf(ship_a), sy = CY + 148 * sinf(ship_a);
         burst(sx, sy, 26, 120, 220, 255, 150);
         return;
     }
     float dmg = o->type == OB_MINE ? 38 : o->type == OB_LASER ? 30 : 26;
-    hull -= dmg; hits_ct++; invuln_t = 1.4f; shake_t = 0.85f; flash_t = 1.0f;
+    hull -= dmg; hits_ct++; combo = 0; combo_t = 0; invuln_t = 1.4f; shake_t = 0.85f; flash_t = 1.0f;
     ev_crash++; haptic(12, 0);
     float sx = CX + 148 * cosf(ship_a), sy = CY + 148 * sinf(ship_a);
     burst(sx, sy, 34, 255, 150, 60, 190);
@@ -831,6 +884,9 @@ static void game_update(float dt, float t) {
         mult *= 0.35f; brake_meter -= 34 * dt; if (brake_meter < 0) brake_meter = 0;
     } else if (brake_meter < 100) brake_meter = clampf(brake_meter + 17 * dt, 0, 100);
     if (slow_t > 0) { mult *= 0.5f; slow_t -= dt; }
+    if (overdrive_t > 0) { mult *= 1.18f; overdrive_t -= dt; }
+    if (combo_t > 0) { combo_t -= dt; if (combo_t <= 0) combo = 0; }
+    aud_combo = combo; aud_hull = hull;
     if (ghost_t > 0) ghost_t -= dt;
     if (magnet_t > 0) magnet_t -= dt;
     if (x2_t > 0) x2_t -= dt;
@@ -844,6 +900,18 @@ static void game_update(float dt, float t) {
         dist_m += dz;
         add_score(0); // multiplier timers tick above
         score += (int)(dz * 2 * ((owned_mask & (1 << 6)) ? 1.5f : 1.0f) * (x2_t > 0 ? 2 : 1));
+        if (event_stage == 0 && dist_m > LV()->length * 0.33f) {
+            event_stage = 1; show_banner("ORB RAIN!"); ev_sting++; haptic(10, 0);
+            float a0 = ship_a;
+            for (int k = 0; k < 12; k++)
+                for (int i = 0; i < MAX_PICK; i++) if (!picks[i].alive) {
+                    picks[i].alive = 1; picks[i].kind = 0; picks[i].ptype = 0;
+                    picks[i].z = 55 + k * 6; picks[i].angle = a0 + k * 0.30f; break;
+                }
+        } else if (event_stage == 1 && dist_m > LV()->length * 0.66f) {
+            event_stage = 2; overdrive_t = 8.0f;
+            show_banner("OVERDRIVE!"); ev_sting++; ev_boost++; haptic(10, 0);
+        }
         if (dist_m >= LV()->length) {
             bank_run(1);
             if (level + 1 < 6 && unlocked_levels < level + 2) unlocked_levels = level + 2;
@@ -879,6 +947,11 @@ static void game_update(float dt, float t) {
         o->z -= dz;
         if (o->type == OB_SPOKE) o->angle = ang_wrap(o->angle + o->rot * dt * (slow_t > 0 || brake_active ? 0.6f : 1.0f));
         if (o->type == OB_BLOCKER) o->angle = ang_wrap(o->phase + sinf(t * o->rot + o->seed) * 1.5f);
+        if (o->type == OB_DRONE && o->z < 95 && o->z > 4 && state == ST_PLAY) {
+            float d = ang_diff(ship_a, o->angle);
+            float step = o->rot * dt * (slow_t > 0 || brake_active ? 0.55f : 1.0f);
+            o->angle = ang_wrap(o->angle + clampf(d, -step, step));
+        }
         if (o->z < 38 && o->z > 0 && state == ST_PLAY && ob_clearance(o, ship_a) < 0.05f) {
             warn_t = 1;
             if (o->z < 20 && zap_cd <= 0 && (o->type == OB_LASER || o->type == OB_ARC)) {
@@ -890,12 +963,22 @@ static void game_update(float dt, float t) {
             if (state == ST_PLAY) {
                 float clr = ob_clearance(o, ship_a);
                 if (clr < 0) hit_obstacle(o);
-                else if (clr < 0.34f) {
-                    near_miss_ct++; add_score(150); ev_whoosh++; haptic(4, 30);
-                    show_banner("NEAR MISS +150");
-                    float sx = CX + 148 * cosf(ship_a), sy = CY + 148 * sinf(ship_a);
-                    burst(sx, sy, 10, 180, 240, 255, 90);
-                } else add_score(40);
+                else {
+                    combo++; combo_t = 6.0f;
+                    if (combo > best_combo) best_combo = combo;
+                    if (combo == 8 || combo == 16 || combo == 24 || combo == 32)
+                        show_banner("COMBO UP!");
+                    if (clr < 0.34f) {
+                        near_miss_ct++;
+                        int tier = clr < 0.10f ? 3 : clr < 0.20f ? 2 : 1;
+                        add_score(tier == 3 ? 320 : tier == 2 ? 220 : 150);
+                        ev_whoosh++; haptic(tier == 3 ? 12 : 4, 30);
+                        show_banner(tier == 3 ? "HAIRBREADTH +320" :
+                                    tier == 2 ? "THREADED +220" : "NEAR MISS +150");
+                        float sx = CX + 148 * cosf(ship_a), sy = CY + 148 * sinf(ship_a);
+                        burst(sx, sy, 8 + tier * 5, 180, 240, 255, 90 + tier * 25);
+                    } else add_score(40);
+                }
             }
         }
         if (o->z < -14) o->alive = 0;
@@ -910,7 +993,8 @@ static void game_update(float dt, float t) {
             if (p->kind == 1) { add_score(100); ev_pickup++; show_banner("RING +100"); haptic(1, 40); }
             else if (fabsf(ang_diff(ship_a, p->angle)) < collect_arc) {
                 if (p->kind == 0) {
-                    orbs_got++; add_score(50); ev_pickup++; haptic(1, 40);
+                    orbs_got++; combo++; combo_t = 6.0f; if (combo > best_combo) best_combo = combo;
+                    add_score(50); ev_pickup++; haptic(1, 40);
                     float sx = CX + 148 * cosf(ship_a), sy = CY + 148 * sinf(ship_a);
                     burst(sx, sy, 8, 255, 220, 90, 80);
                 } else apply_powerup(p->ptype);
@@ -923,8 +1007,18 @@ static void game_update(float dt, float t) {
     float gap = LV()->gap_z * (sector_no > 6 ? 0.92f : 1.0f);
     while (spawn_z < 150) { spawn_obstacle(spawn_z + gap); spawn_z += gap; }
     while (pick_z < 150) { spawn_pick(pick_z + 34); pick_z += 34; }
+    // ship engine trail (skin-accent via sector accent, banked opposite turn)
+    trail_acc += dt;
+    if (trail_acc > 0.016f && (state == ST_PLAY || attract)) {
+        trail_acc = 0;
+        float sx = CX + 158 * cosf(ship_a), sy = CY + 158 * sinf(ship_a);
+        spawn_part(sx, sy, cosf(ship_a) * 55 - sinf(ship_a) * ship_vel * 9,
+                   sinf(ship_a) * 55 + cosf(ship_a) * ship_vel * 9,
+                   0.38f, boost_t > 0 ? 3.2f : 2.0f,
+                   LV()->accent[0], LV()->accent[1], LV()->accent[2]);
+    }
     // speed-line particles rushing outward
-    int nsp = boost_t > 0 ? 5 : 2;
+    int nsp = boost_t > 0 ? 8 : overdrive_t > 0 ? 5 : 2;
     for (int i = 0; i < nsp; i++) if (rndf() < 0.75f) {
         float a = rndf() * TAU_F;
         float r0 = 30 + rndf() * 60;
@@ -1104,10 +1198,32 @@ static void draw_obstacle(const ob_t *o, float t) {
         disc(CX + ro * cosf(a1), CY + ro * sinf(a1), 3 + 5 * sc, C(70, 76, 88));
         break;
     }
+    case OB_DRONE: { // hunter drone: shaded hull, fins, tracking eye
+        float mr = ro * 0.86f;
+        float x = CX + mr * cosf(o->angle), y = CY + mr * sinf(o->angle);
+        float sz = clampf(ro * 0.13f, 3, 23);
+        float ox = cosf(o->angle), oy = sinf(o->angle), tx = -oy, ty = ox;
+        for (int s = -1; s <= 1; s += 2) { // swept fins
+            float wx[3] = {x + tx * s * sz * 0.4f, x + ox * sz * 1.15f + tx * s * sz * 1.5f,
+                           x + ox * sz * 1.35f + tx * s * sz * 0.5f};
+            float wy[3] = {y + ty * s * sz * 0.4f, y + oy * sz * 1.15f + ty * s * sz * 1.5f,
+                           y + oy * sz * 1.35f + ty * s * sz * 0.5f};
+            poly_fill(wx, wy, 3, C(s < 0 ? 62 : 88, s < 0 ? 68 : 96, s < 0 ? 84 : 112));
+            stamp(wx[1], wy[1], sz * 0.32f, 255, 70, 70, 0.7f * near_gain);
+        }
+        disc(x, y, sz, C(48, 54, 68));
+        disc(x - sz * 0.30f, y - sz * 0.30f, sz * 0.66f, C(104, 116, 136));
+        disc(x - sz * 0.44f, y - sz * 0.44f, sz * 0.30f, C(186, 198, 216));
+        float blink = 0.5f + 0.5f * sinf(t * (warn ? 18 : 7) + o->seed);
+        stamp(x, y, sz * 0.62f, 255, 45, 45, (0.35f + 0.8f * blink) * near_gain);
+        disc(x, y, sz * 0.26f, C(255, (int)(50 + 130 * blink), 55));
+        ring_glow(x, y, sz * 1.55f, 2.4f, 255, 80, 80, (warn ? 0.95f : 0.45f) * near_gain);
+        break;
+    }
     }
 }
-static const int pu_cols[6][3] = {{90,210,255},{170,140,255},{200,255,240},{255,220,90},{120,255,150},{255,170,60}};
-static const char *pu_letters[6] = {"S", "T", "G", "M", "+", "2"};
+static const int pu_cols[7][3] = {{90,210,255},{170,140,255},{200,255,240},{255,220,90},{120,255,150},{255,170,60},{255,90,70}};
+static const char *pu_letters[7] = {"S", "T", "G", "M", "+", "2", "B"};
 static void draw_pick(const pick_t *p, float t) {
     float ro = proj_r(p->z < 0 ? 0 : p->z);
     float sc = clampf(ro / 176.0f, 0.08f, 1.1f);
@@ -1205,6 +1321,25 @@ static void draw_hud(float t) {
     draw_text_c(180, 16, buf, 3, 255, 244, 210);
     snprintf(buf, sizeof(buf), "SECTOR %d  %dm", sector_no, (int)dist_m);
     draw_text_c(180, 42, buf, 1, 190, 220, 245);
+    if (combo >= 4) {
+        snprintf(buf, sizeof(buf), "COMBO %d  x%.2f", combo, 1.0f + combo_level() * 0.25f);
+        draw_text_c(180, 54, buf, 1, 255, 214, 120);
+    }
+    snprintf(buf, sizeof(buf), "%d KM/H%s", (int)(speed_m * 3.6f), overdrive_t > 0 ? " OD" : "");
+    draw_text_c(180, 326, buf, 1, overdrive_t > 0 ? 255 : 170, overdrive_t > 0 ? 190 : 215, 235);
+    { // next-gap guide arrow on rim (fair telegraph)
+        ob_t *near = NULL; float bz = 60;
+        for (int i = 0; i < MAX_OB; i++)
+            if (obs[i].alive && obs[i].z > 2 && obs[i].z < bz) { bz = obs[i].z; near = &obs[i]; }
+        if (near && state == ST_PLAY) {
+            float ga = ob_gap_center(near);
+            float gx = CX + 158 * cosf(ga), gy = CY + 158 * sinf(ga);
+            float pulse = 0.6f + 0.4f * sinf(t * 9);
+            stamp(gx, gy, 9, 110, 255, 170, 0.55f * pulse);
+            disc(gx, gy, 3.2f, C(190, 255, 215));
+            arc_glow(CX, CY, 158, ga - 0.16f, ga + 0.16f, 110, 255, 170, 0.8f * pulse);
+        }
+    }
     // sector progress arc (top)
     float pf = clampf(dist_m / L->length, 0, 1);
     arc_glow(CX, CY, 172, -PI_F * 0.82f, -PI_F * 0.82f + PI_F * 0.64f * pf,
@@ -1267,6 +1402,14 @@ static void render_scene(float t) {
         arc_pass(164, 0, TAU_F, 255, 50, 50, a * 0.55f);
     }
     if (brake_active && state == ST_PLAY) { arc_pass(170, 0, TAU_F, 150, 120, 255, 0.55f); arc_pass(164, 0, TAU_F, 150, 120, 255, 0.3f); }
+    if ((boost_t > 0 || overdrive_t > 0) && state == ST_PLAY) { // FOV-kick rim streaks
+        for (int i = 0; i < 14; i++) {
+            float a = i * TAU_F / 14 + t * 0.7f;
+            glow_line(CX + 128 * cosf(a), CY + 128 * sinf(a),
+                      CX + 172 * cosf(a), CY + 172 * sinf(a),
+                      LV()->accent[0], LV()->accent[1], LV()->accent[2], 0.35f);
+        }
+    }
     if (flash_t > 0) {
         int a = (int)(clampf(flash_t, 0, 1) * 80);
         for (int i = 0; i < W * H; i += 2) {
@@ -1333,6 +1476,16 @@ static void render_ui(float t) {
         draw_text_c(180, 262, "KNOB PICKS SECTOR", 1, 170, 200, 230);
         snprintf(buf, sizeof(buf), "HI %d  BANK %d PTS", hi_score, bank_points);
         draw_text_c(180, 278, buf, 2, 255, 220, 130);
+        { int owned_ct = 0; for (int i = 0; i < 8; i++) owned_ct += (owned_mask >> i) & 1;
+          static const char *skin_names[4] = {"STOCK", "CRIMSON", "SOLAR", "VOID"};
+          snprintf(buf, sizeof(buf), "UNLOCKS %d/8  SHIP %s", owned_ct, skin_names[skin_sel & 3]);
+          draw_text_c(180, 124, buf, 1, 170, 225, 245);
+          for (int i = 0; i < 6; i++) {
+              float dx = 180 + (i - 2.5f) * 22;
+              if (i < unlocked_levels)
+                  disc(dx, 140, i == level ? 6 : 4, i == level ? C(255, 232, 160) : C(120, 220, 255));
+              else ring_glow(dx, 140, 4, 1.6f, 120, 135, 160, 0.7f);
+          } }
         if ((int)(t * 1.6f) & 1) draw_text_c(180, 300, "TAP TO FLY", 2, 255, 240, 170);
         draw_text_c(180, 214, "TAP LOW = UNLOCKS", 1, 200, 220, 255);
         if (new_unlock_flag) draw_text_c(180, 196, "NEW UNLOCK READY!", 2, 140, 255, 180);
@@ -1343,8 +1496,8 @@ static void render_ui(float t) {
         draw_text_c(180, 120, "THREAD THE GAP ARC", 2, 180, 255, 200);
         draw_text_c(180, 144, "TAP = BOOST + PHASE", 2, 150, 230, 255);
         draw_text_c(180, 168, "HOLD = BRAKE SLOW-MO", 2, 210, 195, 255);
-        draw_text_c(180, 192, "GRAB ORBS RINGS POWERUPS", 1, 255, 225, 150);
-        draw_text_c(180, 212, "NEAR MISS = BONUS", 2, 255, 205, 150);
+        draw_text_c(180, 192, "B = NOVA BOMB CLEARS TUBE", 1, 255, 170, 140);
+        draw_text_c(180, 212, "COMBO + NEAR MISS = BONUS", 1, 255, 205, 150);
         draw_text_c(180, 240, "GEAR = SETTINGS", 1, 180, 205, 235);
         if ((int)(t * 1.6f) & 1) draw_text_c(180, 272, "TAP TO LAUNCH", 3, 255, 240, 170);
     } else if (state == ST_INTRO) {
@@ -1364,7 +1517,7 @@ static void render_ui(float t) {
         draw_text_c(180, 140, buf, 2, 245, 248, 255);
         snprintf(buf, sizeof(buf), "DIST %dm  ORBS %d", (int)dist_m, orbs_got);
         draw_text_c(180, 164, buf, 2, 205, 232, 250);
-        snprintf(buf, sizeof(buf), "NEAR MISS %d  HITS %d", near_miss_ct, hits_ct);
+        snprintf(buf, sizeof(buf), "NEAR MISS %d  BEST COMBO %d", near_miss_ct, best_combo);
         draw_text_c(180, 188, buf, 2, 255, 220, 165);
         snprintf(buf, sizeof(buf), "BANKED +%d PTS  TOTAL %d", last_bank, bank_points);
         draw_text_c(180, 216, buf, 2, 150, 255, 190);
@@ -1555,7 +1708,7 @@ static void handle_input(int detents, int detent_rate, int touching, int tx, int
     (void)dt;
 }
 #ifndef TUBE_HOST
-// ---------- device platform (JC3636F118C, patterns from RINGWARDEN) ----------
+// ---------- device platform (JC3636F118C, patterns from RINGFALL) ----------
 #define LCD_SCLK 12
 #define LCD_CS   13
 #define LCD_D0   14
@@ -2065,10 +2218,13 @@ int main(void) {
     picks[1].alive = 1; picks[1].kind = 0; picks[1].z = 23; picks[1].angle = -1.78f;
     picks[2].alive = 1; picks[2].kind = 2; picks[2].ptype = PU_SHIELD; picks[2].z = 40; picks[2].angle = 2.4f;
     picks[3].alive = 1; picks[3].kind = 1; picks[3].z = 66;
+    obs[3].alive = 1; obs[3].type = OB_DRONE; obs[3].z = 38; obs[3].angle = -1.7f; obs[3].width = 0.34f; obs[3].seed = 4;
+    picks[4].alive = 1; picks[4].kind = 2; picks[4].ptype = PU_BOMB; picks[4].z = 30; picks[4].angle = 0.9f;
+    combo = 18; combo_t = 6; best_combo = 18;
     shield_t = 9999; boost_cd = 1.4f; brake_meter = 68;
     for (int i = 0; i < 40; i++) { t += dt; game_update(dt, t); }
     // restore staged composition after sim drift
-    obs[0].z = 24; obs[1].z = 50; obs[2].z = 84;
+    obs[0].z = 24; obs[1].z = 50; obs[2].z = 84; obs[3].z = 36; picks[4].z = 28; combo = 18;
     render_scene(t); render_ui(t);
     write_ppm("tubefall-gameplay.ppm");
     // laser gate close-up: sector 1, gate approaching, ship in gap
@@ -2100,6 +2256,32 @@ int main(void) {
     score = 10000; orbs_got = 10; near_miss_ct = 4; dist_m = 800; bank_points = 0;
     bank_run(0);
     printf("logic bank +%d total=%d hi=%d best_dist=%d\n", last_bank, bank_points, hi_score, best_dist);
+    // new systems: drone seek, bomb clear, combo score, director, events
+    level = 2; sector_no = 3; start_run(); state = ST_PLAY; ship_a = 1.0f;
+    memset(obs, 0, sizeof(obs));
+    obs[0].alive = 1; obs[0].type = OB_DRONE; obs[0].z = 60; obs[0].angle = 0.0f; obs[0].width = 0.34f; obs[0].rot = 0.6f;
+    float da0 = obs[0].angle;
+    for (int i = 0; i < 60; i++) { t += dt; game_update(dt, t); }
+    printf("logic drone seek %.2f -> %.2f (ship 1.00)\n", da0, obs[0].angle);
+    memset(obs, 0, sizeof(obs));
+    for (int i = 0; i < 4; i++) { obs[i].alive = 1; obs[i].type = OB_WALL; obs[i].z = 20 + i * 20; obs[i].angle = i; obs[i].width = 1; }
+    apply_powerup(PU_BOMB);
+    int alive_ct = 0; for (int i = 0; i < MAX_OB; i++) alive_ct += obs[i].alive;
+    printf("logic nova bomb alive_after=%d (expect 1 far)\n", alive_ct);
+    combo = 16; score = 0; x2_t = 0; owned_mask = 0; add_score(100);
+    printf("logic combo16 add100 score=%d (expect 150)\n", score);
+    level = 0; sector_no = 1; start_run(); state = ST_PLAY;
+    float maxjump = 0; float prev_gap = 0; int first = 1;
+    for (int i = 0; i < 40; i++) {
+        memset(obs, 0, sizeof(obs)); spawn_obstacle(120);
+        float g = ob_gap_center(&obs[0]);
+        if (!first) { float j = fabsf(ang_diff(g, prev_gap)); if (j > maxjump) maxjump = j; }
+        prev_gap = g; first = 0;
+    }
+    printf("logic director max_gap_jump=%.2f (expect <=2.05)\n", maxjump);
+    level = 0; sector_no = 1; start_run(); state = ST_PLAY; dist_m = LV()->length * 0.34f;
+    t += dt; game_update(dt, t);
+    printf("logic event_stage=%d after 1/3 (expect 1 orb rain)\n", event_stage);
     // render bench (host x86, relative only)
     level = 3; sector_no = 4; start_run(); state = ST_PLAY;
     for (int i = 0; i < 120; i++) { t += dt; game_update(dt, t); }

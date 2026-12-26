@@ -1,4 +1,4 @@
-// RINGWARDEN — circular arena shooter for Guition JC3636F118C (ESP32-S31 knob)
+// RINGWARDEN â€” circular arena shooter for Guition JC3636F118C (ESP32-S31 knob)
 // Tempest-meets-Geometry-Wars on the round 360x360 display. Ship rides the
 // outer ring, KNOB rotation moves it 1:1 around the ring (~30 detents/rev =
 // one full revolution), enemies spiral out from the core. AUTO-FIRE always
@@ -12,14 +12,14 @@
 // Entities capped (enemies<=64, bullets<=128, particles<=512).
 // Audio: code synth -> PCM5100A 3.5mm jack (I2S1 48k APLL, XSMT GPIO50) +
 // buzzer GPIO44 SFX. No speaker on F118. BT A2DP: future port (ElfOffRoad
-// gets it first). Host build: -DRINGWARDEN_HOST renders preview PPMs.
+// gets it first). Host build: -DRINGFALL_HOST renders preview PPMs.
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
-#ifndef RINGWARDEN_HOST
+#ifndef RINGFALL_HOST
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -40,7 +40,7 @@
 #include "esp_cpu.h"
 #include "knob_controls.h"
 #endif
-#ifdef RINGWARDEN_HOST
+#ifdef RINGFALL_HOST
 #define IRAM_ATTR
 #endif
 
@@ -530,7 +530,7 @@ static void buzz(int freq, int ms) {
 static void buzz_seq(const int *freqs, const int *mss, int n) {
     for (int i = 0; i < n; i++) buzz(freqs[i], mss[i]);
 }
-#ifndef RINGWARDEN_HOST
+#ifndef RINGFALL_HOST
 static void buzzer_hw_set(int freq);
 #else
 static void buzzer_hw_set(int freq) { (void)freq; }
@@ -549,17 +549,17 @@ static void buzzer_update(int dt_ms) {
 
 // ---------- game ----------
 enum { ST_TITLE, ST_COUNT, ST_PLAY, ST_OVER, ST_INITIALS, ST_UNLOCKS };
-enum { EN_CHASER, EN_WEAVER, EN_DART, EN_TANK, EN_SPLIT };
+enum { EN_CHASER, EN_WEAVER, EN_DART, EN_TANK, EN_SPLIT, EN_SNIPER, EN_CARRIER };
 enum { PU_SPREAD, PU_RAPID, PU_SHIELD, PU_BOMB, PU_REPAIR,
        PU_LASER, PU_MISSILE, PU_TESLA, PU_FLAK, PU_ORBITAL,
-       PU_ARMOR, PU_WINGMAN, PU_MAGNET, PU_SLOWMO, PU_COUNT };
-enum { GUN_BASE, GUN_LASER, GUN_MISSILE, GUN_TESLA, GUN_FLAK, GUN_ORBITAL };
+       PU_ARMOR, PU_WINGMAN, PU_MAGNET, PU_SLOWMO, PU_NOVA, PU_COUNT };
+enum { GUN_BASE, GUN_LASER, GUN_MISSILE, GUN_TESLA, GUN_FLAK, GUN_ORBITAL, GUN_NOVA };
 #define MAX_EN 64
 #define MAX_BUL 128
 #define MAX_EBUL 64
 #define MAX_PART 512
 #define MAX_PU 8
-typedef struct { int alive, type, hp; float ang, rad, spd, spin, wob, flash; } enemy_t;
+typedef struct { int alive, type, hp, hp_max, elite; float ang, rad, spd, spin, wob, flash, fire_t; } enemy_t;
 typedef struct { int alive, kind, dmg; float x, y, vx, vy, life; } bullet_t;
 typedef struct { int alive; float x, y, vx, vy, life, drag, size; int r, g, b; } part_t;
 typedef struct { int alive, type; float ang, rad; } powerup_t;
@@ -624,7 +624,8 @@ static int score, hi_score, combo, combo_best;
 static float combo_t;
 static int spawn_left, spawn_total;
 static float spawn_timer;
-static int boss_active, boss_hp, boss_hp_max;
+static int boss_active, boss_hp, boss_hp_max, boss_phase;
+static int wave_mod, grazes, elites_killed, combo_milestone; // 0 none 1 surge 2 gravity 3 bounty
 static float boss_ang, boss_fire_t, boss_spawn_t, boss_flash;
 static float count_t; static int count_last;
 static char initials[4] = "ACE"; static int init_pos;
@@ -664,16 +665,19 @@ static void enemy_color(int type, int *r, int *g, int *b) {
         case EN_DART:   *r = 255; *g = 150; *b = 40; break;
         case EN_TANK:   *r = 255; *g = 50; *b = 50; break;
         case EN_SPLIT:  *r = 120; *g = 255; *b = 90; break;
+        case EN_SNIPER: *r = 255; *g = 240; *b = 120; break;
+        case EN_CARRIER:*r = 170; *g = 130; *b = 255; break;
         default:        *r = 60; *g = 220; *b = 255; break;
     }
 }
 static float enemy_radius(int type) {
-    return type == EN_TANK ? 17 : type == EN_DART ? 8 : type == EN_SPLIT ? 13 : 11;
+    return type == EN_TANK ? 17 : type == EN_CARRIER ? 16 : type == EN_DART ? 8 : type == EN_SPLIT ? 13 : 11;
 }
 static void spawn_enemy(int type, float ang, float rad) {
     for (int i = 0; i < MAX_EN; i++) if (!enemies[i].alive) {
         enemy_t *e = &enemies[i];
-        e->alive = 1; e->type = type; e->ang = ang; e->rad = rad;
+        e->alive = 1; e->type = type; e->ang = ang; e->rad = rad; e->fire_t = 1.4f + rndf();
+        e->elite = (!attract && wave >= 4 && rndf() < 0.07f) ? 1 : 0;
         e->spin = rndf() * TAU_F; e->wob = rndf() * TAU_F; e->flash = 0;
         float ws = 1.0f + wave * 0.045f;
         switch (type) {
@@ -681,10 +685,14 @@ static void spawn_enemy(int type, float ang, float rad) {
             case EN_DART:   e->hp = 1; e->spd = 58 * ws; break;
             case EN_TANK:   e->hp = 9 + wave / 2; e->spd = 13 * ws; break;
             case EN_SPLIT:  e->hp = 3; e->spd = 22 * ws; break;
+            case EN_SNIPER: e->hp = 3; e->spd = 24 * ws; break;
+            case EN_CARRIER:e->hp = 12 + wave / 2; e->spd = 11 * ws; break;
             default:        e->hp = 1 + (wave > 6); e->spd = 32 * ws; break;
         }
+        if (e->elite) { e->hp *= 3; e->spd *= 0.82f; }
+        e->hp_max = e->hp;
         int r, g, b; enemy_color(type, &r, &g, &b);
-        explode(CX + rad * cosf(ang), CY + rad * sinf(ang), 5, r, g, b, 40);
+        explode(CX + rad * cosf(ang), CY + rad * sinf(ang), e->elite ? 16 : 5, e->elite ? 255 : r, e->elite ? 215 : g, e->elite ? 80 : b, 40);
         return;
     }
 }
@@ -694,6 +702,8 @@ static int pick_enemy_type(void) {
     if (lv >= 4 && u < 0.10f + lv * 0.008f) return EN_TANK;
     if (lv >= 3 && u < 0.26f) return EN_DART;
     if (lv >= 2 && u < 0.48f) return EN_WEAVER;
+    if (lv >= 6 && u < 0.66f) return EN_SNIPER;
+    if (lv >= 7 && u < 0.72f) return EN_CARRIER;
     if (lv >= 5 && u < 0.60f) return EN_SPLIT;
     return EN_CHASER;
 }
@@ -704,7 +714,8 @@ static void start_wave(int w) {
         pal_r = LEVEL_PAL[lv][0]; pal_g = LEVEL_PAL[lv][1]; pal_b = LEVEL_PAL[lv][2];
         if (bg_fb) bg_prerender(); // bake level palette (wave transition only)
     }
-    boss_active = (w % 5 == 0);
+    boss_active = (w % 5 == 0); boss_phase = 0;
+    wave_mod = (!boss_active && w >= 3) ? (w % 4 == 3 ? 1 : w % 4 == 0 ? 2 : w % 4 == 1 ? 3 : 0) : 0;
     if (boss_active) {
         boss_hp_max = boss_hp = 55 + w * 9 + lv * 14 + (lv == 10 && !endless_mode ? 160 : 0);
         boss_ang = 0; boss_fire_t = 1.2f; boss_spawn_t = 2.0f; boss_flash = 0;
@@ -714,11 +725,13 @@ static void start_wave(int w) {
         static const int bf[] = {392, 392, 587}, bm[] = {120, 120, 260};
         buzz_seq(bf, bm, 3);
     } else {
-        spawn_total = spawn_left = 7 + w * 4;
+        spawn_total = spawn_left = (7 + w * 4) * (wave_mod == 1 ? 3 : 2) / 2;
         spawn_timer = 0.4f;
         char buf[40];
         if (w % 5 == 1 && !attract)
             snprintf(buf, sizeof(buf), "LEVEL %d %s", lv, LEVEL_NAMES[lv]);
+        else if (wave_mod) snprintf(buf, sizeof(buf), "WAVE %d %s", w,
+            wave_mod == 1 ? "SURGE" : wave_mod == 2 ? "GRAVITY" : "BOUNTY");
         else snprintf(buf, sizeof(buf), "WAVE %d", w);
         show_banner(buf);
     }
@@ -737,20 +750,20 @@ static void reset_run(void) {
     if (bombs > 5) bombs = 5;
     armor_plates = has_unlock(UN_ARMOR) ? 1 : 0;
     gun_type = GUN_BASE; gun_t = 0; wingman_t = magnet_t = slowmo_pu_t = 0;
-    kills_since_drop = 0; run_banked = 0; extra_life_used = 0;
+    kills_since_drop = 0; run_banked = 0; extra_life_used = 0; grazes = elites_killed = combo_milestone = 0;
     memset(arcs, 0, sizeof(arcs));
     ship_ang = ship_target = -PI_F / 2; ship_vel = 0;
     boss_active = 0;
 }
 static void drop_powerup(float ang, float rad) {
     kills_since_drop++;
-    float chance = 0.16f + (kills_since_drop > 14 ? (kills_since_drop - 14) * 0.06f : 0);
+    float chance = (wave_mod == 3 ? 0.30f : 0.16f) + (kills_since_drop > 14 ? (kills_since_drop - 14) * 0.06f : 0);
     if (rndf() > chance) return; // pity timer: guaranteed by ~28 kills dry
     // weighted pool; exotic guns only once unlocked (meta progression)
     static const struct { int type, w, unl; } pool[] = {
         {PU_SPREAD, 16, -1}, {PU_RAPID, 16, -1}, {PU_SHIELD, 12, -1},
         {PU_BOMB, 10, -1}, {PU_REPAIR, 10, -1}, {PU_ARMOR, 12, -1},
-        {PU_WINGMAN, 7, -1}, {PU_MAGNET, 7, -1}, {PU_SLOWMO, 6, -1},
+        {PU_WINGMAN, 7, -1}, {PU_MAGNET, 7, -1}, {PU_SLOWMO, 6, -1}, {PU_NOVA, 8, -1},
         {PU_LASER, 11, UN_LASER}, {PU_MISSILE, 11, UN_MISSILE},
         {PU_TESLA, 10, UN_TESLA}, {PU_FLAK, 10, UN_FLAK},
         {PU_ORBITAL, 9, UN_ORBITAL} };
@@ -780,7 +793,16 @@ static void kill_enemy(enemy_t *e, int by_nova) {
         combo++; combo_t = 3.0f;
         if (combo > combo_best) combo_best = combo;
         int mult = 1 + combo / 8; if (mult > 8) mult = 8;
-        int base = e->type == EN_TANK ? 250 : e->type == EN_DART ? 150 : 100;
+        int base = e->type == EN_CARRIER ? 400 : e->type == EN_TANK ? 250 :
+                   e->type == EN_SNIPER ? 200 : e->type == EN_DART ? 150 : 100;
+        if (e->elite) { base *= 4; elites_killed++; kills_since_drop = 99; float_text(x, y - 28, "ELITE!", 255, 215, 80); }
+        if (e->type == EN_CARRIER) kills_since_drop = 99; // guaranteed drop roll
+        if (combo >= (combo_milestone + 1) * 50) {
+            combo_milestone++;
+            if (combo_milestone % 2) { bombs = bombs < 5 ? bombs + 1 : 5; show_banner("COMBO +BOMB"); }
+            else { health = clampf(health + 20, 0, 100); show_banner("COMBO REPAIR"); }
+            buzz_seq((const int[]){784, 1047, 1319}, (const int[]){70, 70, 160}, 3);
+        }
         int pts = (int)(base * mult * (1.0f + (cur_level() - 1) * 0.15f));
         score += pts;
         char buf[16]; snprintf(buf, sizeof(buf), "+%d", pts);
@@ -792,7 +814,7 @@ static void kill_enemy(enemy_t *e, int by_nova) {
         spawn_enemy(EN_DART, e->ang + 0.16f, e->rad);
     }
     ev_boom++;
-    buzz(180, 45);
+    buzz(180 + (combo < 24 ? combo * 18 : 432), 45); // kill pitch ladder
 }
 static void damage_player(float amt, const char *why) {
     if (attract || invuln_t > 0) return;
@@ -867,6 +889,8 @@ static void fire_from(float ang, int full_gun) {
             case GUN_MISSILE: spawn_bullet(sx, sy, a + (k ? 0.3f : -0.3f), 300, 2, 3, 1.7f); break;
             case GUN_TESLA: spawn_bullet(sx, sy, a, 430, 3, 2, 0.8f); break;
             case GUN_FLAK: spawn_bullet(sx, sy, a, 440, 4, 2, 0.42f); break;
+            case GUN_NOVA: for (int q = -2; q <= 2; q++) {
+                spawn_bullet(sx, sy, a + q * 0.16f, 500, 4, 2, 0.38f); } break;
             default: spawn_bullet(sx, sy, a, 540, 0, 1, 0.85f); break;
         }
     }
@@ -923,6 +947,7 @@ static void apply_powerup(int type, float x, float y) {
         case PU_WINGMAN: wingman_t = has_unlock(UN_WINGMAN) ? 30 : 20; name = "DOUBLE SHIP"; break;
         case PU_MAGNET: magnet_t = 15; name = "MAGNET"; break;
         case PU_SLOWMO: slowmo_pu_t = 5; name = "TIME DILATION"; break;
+        case PU_NOVA: gun_type = GUN_NOVA; gun_t = 14; name = "NOVA BURST"; break;
         default: health = clampf(health + 25, 0, 100); name = "REPAIR +25"; break;
     }
     show_banner(name);
@@ -997,11 +1022,16 @@ static void game_update(float dt) {
     }
     // boss behavior
     if (boss_active && (state == ST_PLAY || attract)) {
-        boss_ang += edt * (0.35f + wave * 0.02f);
+        if (!boss_phase && boss_hp_max && boss_hp < boss_hp_max * 35 / 100) {
+            boss_phase = 1; show_banner("CORE ENRAGED!"); shake_t = 0.5f; flash_t = 0.3f;
+            buzz_seq((const int[]){196, 196, 392}, (const int[]){100, 100, 240}, 3);
+            printf("BOSS ENRAGE hp=%d/%d\n", boss_hp, boss_hp_max);
+        }
+        boss_ang += edt * (0.35f + wave * 0.02f) * (boss_phase ? 1.7f : 1.0f);
         boss_fire_t -= edt;
         if (boss_fire_t <= 0) {
-            boss_fire_t = clampf(1.7f - wave * 0.06f, 0.85f, 1.7f);
-            int n = 5 + wave / 3; if (n > 10) n = 10;
+            boss_fire_t = clampf(1.7f - wave * 0.06f, 0.85f, 1.7f) * (boss_phase ? 0.62f : 1.0f);
+            int n = 5 + wave / 3 + (boss_phase ? 4 : 0); if (n > 14) n = 14;
             for (int k = 0; k < n; k++) {
                 float a = boss_ang + k * TAU_F / n;
                 for (int i = 0; i < MAX_EBUL; i++) if (!ebullets[i].alive) {
@@ -1062,7 +1092,7 @@ static void game_update(float dt) {
         if (fire_cd <= 0) {
             float base = gun_type == GUN_MISSILE ? 0.42f :
                          gun_type == GUN_TESLA ? 0.34f :
-                         gun_type == GUN_FLAK ? 0.30f :
+                         gun_type == GUN_NOVA ? 0.46f : gun_type == GUN_FLAK ? 0.30f :
                          gun_type == GUN_LASER ? 0.20f : 0.16f;
             fire_cd = rapid_t > 0 ? base * 0.55f : base;
             fire_bullets();
@@ -1075,12 +1105,37 @@ static void game_update(float dt) {
         if (!e->alive) continue;
         e->spin += dt * 2.4f; e->wob += dt * 3.1f;
         if (e->flash > 0) e->flash -= dt;
+        if (e->type == EN_SNIPER && e->rad > 92 && e->rad < 118) {
+            e->fire_t -= edt; // holds station, telegraphs, fires aimed orb
+            if (e->fire_t <= 0 && state == ST_PLAY && !attract) {
+                e->fire_t = 2.4f;
+                float ex = CX + e->rad * cosf(e->ang), ey = CY + e->rad * sinf(e->ang);
+                float txp = CX + RING_R * cosf(ship_ang), typ = CY + RING_R * sinf(ship_ang);
+                float aa = atan2f(typ - ey, txp - ex);
+                for (int i2 = 0; i2 < MAX_EBUL; i2++) if (!ebullets[i2].alive) {
+                    ebullets[i2].alive = 1; ebullets[i2].x = ex; ebullets[i2].y = ey;
+                    ebullets[i2].vx = cosf(aa) * 118; ebullets[i2].vy = sinf(aa) * 118;
+                    ebullets[i2].life = 2.0f; break;
+                }
+                buzz(1760, 35);
+            }
+        }
+        if (e->type == EN_CARRIER) {
+            e->fire_t -= edt;
+            if (e->fire_t <= 0 && count_enemies() < 40) {
+                e->fire_t = 3.4f;
+                spawn_enemy(EN_DART, e->ang - 0.12f, e->rad);
+                spawn_enemy(EN_DART, e->ang + 0.12f, e->rad);
+            }
+        }
         float spiral = e->type == EN_WEAVER ? sinf(e->wob) * 0.55f : 0.18f;
         e->ang = ang_wrap(e->ang + spiral * edt * (e->type == EN_DART ? 0.4f : 1.0f));
         // mild homing toward ship lane late in flight
         if (e->rad > 95 && e->type != EN_TANK)
             e->ang = ang_wrap(e->ang + ang_diff(ship_ang, e->ang) * edt * 0.22f);
-        e->rad += e->spd * edt;
+        float spd_mul = (e->type == EN_SNIPER && e->rad > 92 && e->rad < 118) ? 0.18f :
+                        wave_mod == 2 ? 1.28f : 1.0f; // gravity wave pulls faster
+        e->rad += e->spd * spd_mul * edt;
         if (e->rad >= RING_R - 4) {
             float x = CX + e->rad * cosf(e->ang), y = CY + e->rad * sinf(e->ang);
             int r, g, b; enemy_color(e->type, &r, &g, &b);
@@ -1089,7 +1144,10 @@ static void game_update(float dt) {
             float da = fabsf(ang_diff(e->ang, ship_ang));
             if (state == ST_PLAY && !attract) {
                 if (da < 0.14f) damage_player(e->type == EN_TANK ? 22 : 15, "ram");
-                else damage_player(7, "breach");
+                else if (da < 0.30f) { // graze: near breach, no damage, bonus
+                    grazes++; score += 75; combo_t = 3.0f;
+                    float_text(x, y - 16, "GRAZE +75", 160, 255, 230); buzz(2349, 30);
+                } else damage_player(7, "breach");
             }
             ev_boom++;
         }
@@ -1295,7 +1353,7 @@ static void draw_enemy(enemy_t *e, float t) {
     int r, g, b; enemy_color(e->type, &r, &g, &b);
     if (e->flash > 0) { r = 255; g = 255; b = 255; }
     float rad = enemy_radius(e->type);
-    int sides = e->type == EN_TANK ? 6 : e->type == EN_WEAVER ? 5 : e->type == EN_DART ? 3 : 4;
+    int sides = e->type == EN_TANK || e->type == EN_CARRIER ? 6 : e->type == EN_WEAVER || e->type == EN_SNIPER ? 5 : e->type == EN_DART ? 3 : 4;
     float xs[6], ys[6];
     float rot = e->spin + (e->type == EN_DART ? e->ang : 0);
     for (int i = 0; i < sides; i++) {
@@ -1310,6 +1368,14 @@ static void draw_enemy(enemy_t *e, float t) {
     poly_fill(ix, iy, sides, C(r / 2, g / 2, b / 2));
     poly_glow(xs, ys, sides, r, g, b, 0.95f);
     disc(x, y, 2.6f, C(255, 255, 255));
+    if (e->elite) ring_glow(x, y, rad + 5 + sinf(t * 8) * 1.5f, 3, 255, 215, 80, 0.95f);
+    if (e->hp_max > 3) { // hp pips for heavies/elites
+        float f = clampf((float)e->hp / e->hp_max, 0, 1);
+        rect((int)x - 12, (int)y - (int)rad - 8, 24, 3, C(70, 30, 30));
+        rect((int)x - 12, (int)y - (int)rad - 8, (int)(24 * f), 3, C(255, 190, 80));
+    }
+    if (e->type == EN_SNIPER && e->fire_t < 0.45f) // aim telegraph
+        glow_line(x, y, CX + RING_R * cosf(ship_ang), CY + RING_R * sinf(ship_ang), 255, 240, 120, 0.35f);
     (void)t;
 }
 static void draw_core(float t) {
@@ -1353,7 +1419,7 @@ static const char *pu_label(int type) {
         case PU_TESLA: return "T"; case PU_FLAK: return "F";
         case PU_ORBITAL: return "D"; case PU_ARMOR: return "A";
         case PU_WINGMAN: return "W"; case PU_MAGNET: return "G";
-        case PU_SLOWMO: return "Z";
+        case PU_SLOWMO: return "Z"; case PU_NOVA: return "N";
         default: return "+";
     }
 }
@@ -1471,7 +1537,7 @@ static void draw_hud(float t) {
         rect(130, 80, (int)(100 * clampf(combo_t / 3.0f, 0, 1)), 4, C(255, 190, 70));
     }
     {
-        static const char *GN[6] = {"BLASTER","LASER","MISSILES","TESLA","FLAK","ORBITAL"};
+        static const char *GN[7] = {"BLASTER","LASER","MISSILES","TESLA","FLAK","ORBITAL","NOVA"};
         snprintf(buf, sizeof(buf), "%s%s%s%s%s%s", GN[gun_type],
                  spread_t > 0 ? " +SPREAD" : "", rapid_t > 0 ? " +RAPID" : "",
                  wingman_t > 0 ? " +WING" : "", magnet_t > 0 ? " +MAG" : "",
@@ -1479,6 +1545,23 @@ static void draw_hud(float t) {
         draw_text_c(180, 312, buf, 1, 140, 255, 190);
         if (gun_t > 0) rect(130, 324, (int)(100 * clampf(gun_t / 14.0f, 0, 1)), 4, C(140, 255, 190));
     }
+    // threat arrows: enemies closing on ring, at their angle on rim
+    for (int i = 0; i < MAX_EN; i++) if (enemies[i].alive && enemies[i].rad > 118) {
+        float a = enemies[i].ang;
+        float ax = CX + 164 * cosf(a), ay = CY + 164 * sinf(a);
+        int pulse = ((int)(t * 6) & 1) ? 255 : 150;
+        disc(ax, ay, enemies[i].elite ? 6 : 4, C(pulse, enemies[i].elite ? 215 : 70, 60));
+    }
+    if (!boss_active && spawn_total > 0) { // wave progress pips top arc
+        float f = 1.0f - (float)(spawn_left + count_enemies()) / (spawn_total + 1);
+        arc_glow(CX, CY, 164, -PI_F * 0.78f, -PI_F * 0.78f + PI_F * 0.56f * clampf(f, 0, 1), 120, 220, 255, 0.8f);
+    }
+    if (boss_active) {
+        snprintf(buf, sizeof(buf), "CORE %d%%", boss_hp_max ? boss_hp * 100 / boss_hp_max : 0);
+        draw_text_c(180, 82, buf, 1, boss_phase ? 255 : 255, boss_phase ? 90 : 170, 90);
+    }
+    if (health <= 25 && state == ST_PLAY && ((int)(t * 3) & 1))
+        draw_text_c(180, 296, "HULL CRITICAL", 2, 255, 80, 70);
     if (banner_t > 0) {
         float f = clampf(banner_t, 0, 1);
         draw_text_c(180, 96, banner, 3, (int)(255 * f), (int)(236 * f), (int)(170 * f));
@@ -1548,8 +1631,8 @@ static void render_ui(float t) {
     if (state == ST_UNLOCKS) {
         draw_unlocks(t);
     } else if (state == ST_TITLE) {
-        draw_text_c(180, 40, "RINGWARDEN", 5, 40, 90, 160);
-        draw_text_c(180, 38, "RINGWARDEN", 5, 150, 235, 255);
+        draw_text_c(180, 40, "RINGWARDEN", 4, 40, 90, 160);
+        draw_text_c(180, 38, "RINGWARDEN", 4, 150, 235, 255);
         char buf[56];
         // progression summary: level / bank / unlocks / next cost
         snprintf(buf, sizeof(buf), "LEVEL %d/10  BANK %d  UNLOCKS %d/%d",
@@ -1596,6 +1679,8 @@ static void render_ui(float t) {
         snprintf(buf, sizeof(buf), "LEVEL %d WAVE %d COMBO %d", cur_level(), wave, combo_best);
         draw_text_c(180, 184, buf, 2, 170, 210, 255);
         snprintf(buf, sizeof(buf), "+%d PTS BANKED  BANK %d", score, bank_points);
+        { char b2[48]; snprintf(b2, sizeof(b2), "GRAZES %d  ELITES %d", grazes, elites_killed);
+          draw_text_c(180, 190, b2, 1, 170, 240, 220); }
         draw_text_c(180, 202, buf, 1, 255, 224, 150);
         {
             int nc2 = next_unlock_cost();
@@ -1631,7 +1716,7 @@ static void render_ui(float t) {
 // Sign to ship: ElfOffRoad M0 pair-order decode emitted A-first as +1 and
 // that steered inverted (knob right = cart left), so A-first = LEFT/CCW
 // and ENC_DIR_SIGN=-1 made CW/right = +steer (Erik-verified right=right).
-// RINGWARDEN ship_target += detents*(TAU/30) and screen y is down, so
+// Ringfall ship_target += detents*(TAU/30) and screen y is down, so
 // +detent = clockwise ship. Therefore invert module raw: A pulse (CCW
 // knob) -> -1 -> ship CCW; B pulse (CW knob) -> +1 -> ship clockwise.
 // CW knob = clockwise ship, same convention as the old decoder's
@@ -1647,7 +1732,7 @@ static float knob_gain(float det_per_sec) {
 }
 
 // ---------- input / state transitions (shared host+device) ----------
-#ifndef RINGWARDEN_HOST
+#ifndef RINGFALL_HOST
 static void save_settings(void);
 static void save_hi(void);
 static int goto_launcher(void);
@@ -1871,7 +1956,7 @@ static void state_update(float dt) {
     }
 }
 
-#ifndef RINGWARDEN_HOST
+#ifndef RINGFALL_HOST
 // ---------- platform: Guition JC3636F118C ----------
 #define LCD_SCLK 12
 #define LCD_CS   13
@@ -2523,10 +2608,11 @@ int main(void) {
         state_update(dt); game_update(dt);
         if (health < 55) health = 82; // keep demo alive for screenshot
     }
-    for (int i = 0; i < 14; i++) spawn_enemy(i % 5, i * TAU_F / 14 + 0.4f, 62 + (i % 4) * 22);
+    for (int i = 0; i < 14; i++) spawn_enemy(i % 7, i * TAU_F / 14 + 0.4f, 62 + (i % 4) * 22);
     for (int i = 0; i < 26; i++) { t += dt; state_update(dt); game_update(dt); }
     flash_t = 0; shake_t = 0; render_scene(t); render_ui(t);
     write_ppm("ringwarden-gameplay.ppm");
+    printf("IMPROVEMENTS sniper=%d carrier=%d nova_gun=%d wave_mod=%d\n",EN_SNIPER,EN_CARRIER,GUN_NOVA,wave_mod);
     printf("gameplay enemies=%d bullets=%d parts=%d score=%d health=%.0f\n",
            count_enemies(), count_bullets(), count_parts(), score, health);
     // boss wave 5, 6s

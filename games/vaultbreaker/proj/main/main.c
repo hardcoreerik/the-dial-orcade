@@ -379,7 +379,8 @@ static volatile int aud_vol_pct = 100;
 static volatile int buzzer_on = 1;
 static volatile int aud_underruns, aud_peak_milli, aud_wr_fail;
 // events: click freq encodes proximity, others are counters
-static volatile int ev_click_freq, ev_clunk, ev_scrape, ev_alarm, ev_fanfare, ev_beep;
+static volatile int ev_click_freq, ev_clunk, ev_scrape, ev_alarm, ev_fanfare, ev_beep, ev_coin;
+static volatile int aud_tension; // 0..100 guard tension for jack heartbeat
 static volatile int ev_beep_freq = 880;
 static uint32_t aud_rng = 22222u;
 static inline float aud_noise(void) {
@@ -389,7 +390,8 @@ static inline float aud_noise(void) {
 static inline float soft_clip(float x) { return x / (1.0f + fabsf(x)); }
 static float ck_env, ck_ph, ck_fr, cl_env, cl_ph, sc_env, sc_lp;
 static float al_env, al_ph, bp_env, bp_ph, master_ramp;
-static int seen_clunk, seen_scrape, seen_alarm, seen_fanfare, seen_beep;
+static int seen_clunk, seen_scrape, seen_alarm, seen_fanfare, seen_beep, seen_coin;
+static float heart_ph, coin_env, coin_ph; static int coin_left, coin_timer;
 static int fan_idx, fan_timer;
 static const float fan_notes[5] = {587.3f, 739.99f, 880.0f, 1174.7f, 1479.98f};
 static void audio_engine_init(void) { master_ramp = 0; }
@@ -400,6 +402,7 @@ static void audio_render(float *out, int n) {
     if (ev_alarm != seen_alarm) { seen_alarm = ev_alarm; al_env = 1.0f; }
     if (ev_fanfare != seen_fanfare) { seen_fanfare = ev_fanfare; fan_idx = 0; fan_timer = 0; }
     if (ev_beep != seen_beep) { seen_beep = ev_beep; bp_env = 0.8f; bp_ph = 0; }
+    if (ev_coin != seen_coin) { seen_coin = ev_coin; coin_left = 18; coin_timer = 0; }
     for (int i = 0; i < n; i++) {
         float s = 0;
         if (ck_env > 0.001f) { // stethoscope click: short pitched tick + noise snap
@@ -428,6 +431,19 @@ static void audio_render(float *out, int n) {
             bp_ph += ev_beep_freq / AUD_SR; if (bp_ph >= 1) bp_ph -= 1;
             s += sinf(bp_ph * TAU_F) * bp_env * 0.34f;
             bp_env *= 0.9992f;
+        }
+        if (aud_tension > 35 && aud_mode == 0) { // guard heartbeat, faster as tension rises
+            float rate = 0.9f + aud_tension / 55.0f;
+            heart_ph += rate / AUD_SR; if (heart_ph >= 1) heart_ph -= 1;
+            float beat = heart_ph < 0.09f ? sinf(heart_ph / 0.09f * PI_F) : 0;
+            s += beat * 0.16f * (aud_tension / 100.0f);
+        }
+        if (coin_left > 0) { // coin cascade on vault open
+            if (--coin_timer <= 0) { coin_timer = (int)(AUD_SR * 0.055f); coin_env = 0.55f; coin_ph = 0; coin_left--; }
+        }
+        if (coin_env > 0.001f) {
+            coin_ph += (2100.0f + (coin_left % 5) * 260.0f) / AUD_SR; if (coin_ph >= 1) coin_ph -= 1;
+            s += sinf(coin_ph * TAU_F) * coin_env * 0.22f; coin_env *= 0.996f;
         }
         if (fan_idx < 5) { // loot fanfare arpeggio
             if (--fan_timer <= 0) {
@@ -477,14 +493,17 @@ static void buzzer_update(int dt_ms) {
 enum { ST_TITLE, ST_HOWTO, ST_PLAY, ST_OPEN, ST_FAIL };
 #define MAX_TUMBLERS 5
 #define MAX_PART 256
-typedef struct { const char *name; int tumblers; float tol; float time_s; int loot; int decoys; float guard_rate; } vault_t;
-static const vault_t vaults[6] = {
-    {"PIGGY BANK",    3, 3.0f, 120,   250, 0, 0.55f},
-    {"OFFICE SAFE",   3, 2.5f, 110,   900, 1, 0.70f},
-    {"JEWELRY VAULT", 4, 2.0f, 105,  2400, 2, 0.85f},
-    {"BANK VAULT",    4, 1.6f,  95,  6500, 3, 1.00f},
-    {"FEDERAL RESERVE",5, 1.3f,  90, 18000, 4, 1.18f},
-    {"ORC BLACK VAULT",5, 1.0f,  80, 50000, 5, 1.40f},
+#define VAULT_COUNT 8
+typedef struct { const char *name; int tumblers; float tol; float time_s; int loot; int decoys; float guard_rate; const char *trait; int ar, ag, ab; } vault_t;
+static const vault_t vaults[VAULT_COUNT] = {
+    {"PIGGY BANK",    3, 3.0f, 120,   250, 0, 0.55f, "SLEEPY GUARD", 255,190,90},
+    {"OFFICE SAFE",   3, 2.5f, 110,   900, 1, 0.70f, "DECOY CLICKS", 120,210,255},
+    {"JEWELRY VAULT", 4, 2.0f, 105,  2400, 2, 0.85f, "GEM SENSOR", 255,120,180},
+    {"BANK VAULT",    4, 1.6f,  95,  6500, 3, 1.00f, "PATROL SWEEPS", 140,255,190},
+    {"FEDERAL RESERVE",5, 1.3f,  90, 18000, 4, 1.18f, "LASER GRID", 255,90,80},
+    {"ORC BLACK VAULT",5, 1.0f,  80, 50000, 5, 1.40f, "BLACKOUT DIAL", 170,120,255},
+    {"DIAMOND EXCHANGE",5,0.9f,  85, 85000, 5, 1.55f, "TWIN DECOYS", 120,240,255},
+    {"THE ORC MINT",  5, 0.8f,  75,150000, 6, 1.75f, "MINT PATROL", 255,214,80},
 };
 typedef struct { int alive; float x, y, vx, vy, life, size; int r, g, b; } part_t;
 static part_t parts[MAX_PART];
@@ -495,6 +514,10 @@ static char banner[40];
 static int settings_open, bright_pct = 100;
 static float osd_until; static char osd_text[40];
 static int score, hi_score, unlocked = 1, cracked_total;
+static int bank, stars_packed; // persistent progression (new NVS keys, old saves preserved)
+static int run_perfect, run_slips, run_tools, last_rating, last_gem;
+static float patrol_t, last_gate_dist;
+static int star_of(int lv) { return (stars_packed >> (lv * 2)) & 3; }
 static int level;                 // current vault index
 static int combo[MAX_TUMBLERS];   // target numbers 0..99
 static int combo_dir[MAX_TUMBLERS]; // +1 right (CW) / -1 left
@@ -545,7 +568,8 @@ static void start_vault(int lv) {
     }
     tumbler = 0; gate_armed = 0; reverse_count = 0; wrong_travel = 0;
     last_move_dir = 0; guard = 0; time_left = v->time_s;
-    tools[0] = 3; tools[1] = 2; tools[2] = 1; tools[3] = 3;
+    tools[0] = 3 + (lv >= 4); tools[1] = 2 + (lv >= 6); tools[2] = 1; tools[3] = 3 + (lv >= 3);
+    run_perfect = run_slips = run_tools = 0; last_rating = last_gem = 0; patrol_t = 0;
     steth_t = xray_t = listen_t = 0;
     state = ST_PLAY; state_t = 0;
     (void)v;
@@ -567,10 +591,18 @@ static void tumbler_clunk(float t) {
         buzz_seq(bf, bm, 4);
         haptic(10, 0);
         int bonus = (int)time_left * 10 + (int)(100 - guard) * 5;
-        score += vaults[level].loot / 10 + bonus;
+        last_rating = 1 + (time_left > vaults[level].time_s * 0.25f) + (guard < 35);
+        last_gem = guard < 20 ? vaults[level].loot / 5 : guard < 45 ? vaults[level].loot / 10 : 0;
+        score += vaults[level].loot / 10 + bonus + last_gem / 10;
+        bank += vaults[level].loot / 10 + bonus + last_gem / 10;
+        if (last_rating > star_of(level)) {
+            stars_packed &= ~(3 << (level * 2));
+            stars_packed |= last_rating << (level * 2);
+        }
+        ev_coin++;
         if (score > hi_score) hi_score = score;
         cracked_total++;
-        if (level + 2 > unlocked && unlocked < 6) unlocked = level + 2;
+        if (level + 2 > unlocked && unlocked < VAULT_COUNT) unlocked = level + 2;
     }
 }
 static void fail_vault(const char *why) {
@@ -578,6 +610,7 @@ static void fail_vault(const char *why) {
     ev_alarm++; buzz(740, 300); buzz(520, 300); buzz(740, 420);
     haptic(12, 0);
     show_banner(why);
+    bank += score / 4; // consolation: progress always banks
     if (score > hi_score) hi_score = score;
 }
 // one detent of dial movement; dir +1 = clockwise/right
@@ -598,23 +631,24 @@ static void dial_detent(int dir, float gain, float t) {
     int freq = (int)(700 + 1900 * prox * prox + 500 * dprox);
     ev_click_freq = freq;
     if (prox > 0.55f || dprox > 0.7f) buzz(freq, 14);
-    haptic(prox > 0.8f ? 4 : 1, prox > 0.8f ? 25 : 45); // sharper near gate
+    haptic(dprox > 0.85f ? 7 : prox > 0.92f ? 4 : prox > 0.75f ? 3 : prox > 0.45f ? 2 : 1,
+           prox > 0.8f ? 22 : prox > 0.45f ? 34 : 50); // graduated feel, decoy = dull thud
     (void)amp;
     // noise: fast spinning raises guard
     if (gain > 1.6f) guard += (gain - 1.6f) * 0.55f * v->guard_rate;
     if (gate_armed) {
         if (dir != combo_dir[tumbler]) {
             reverse_count++;
-            if (reverse_count >= 2 && dist <= v->tol + 2.0f) { tumbler_clunk(t); return; }
+            if (reverse_count >= 2 && dist <= v->tol + 2.0f) { last_gate_dist = dist; if (dist <= v->tol * 0.5f) run_perfect++; tumbler_clunk(t); return; }
             if (dist > v->tol + 3.0f) { gate_armed = 0; reverse_count = 0; ev_scrape++; }
         } else if (dist > v->tol + 1.5f) {
-            gate_armed = 0; reverse_count = 0; // overshoot: faint scrape
-            ev_scrape++; guard += 1.2f;
+            gate_armed = 0; reverse_count = 0; run_slips++; // overshoot
+            ev_scrape++; guard += 1.2f; haptic(7, 0);
         }
     } else if (correct_dir && dist <= v->tol && gain <= 1.6f) {
         gate_armed = 1; reverse_count = 0;
         ev_click_freq = 3200; buzz(2400, 30); haptic(4, 0);
-        osd("GATE - REVERSE TO SET", t);
+        osd("GATE - REVERSE TO SET", t); haptic(4, 0);
     }
     if (!correct_dir && !gate_armed) {
         wrong_travel += gain;
@@ -629,13 +663,14 @@ static void dial_detent(int dir, float gain, float t) {
 }
 static void use_tool(int tool, float t) {
     if (state != ST_PLAY || tools[tool] <= 0) { buzz(220, 60); return; }
+    run_tools++;
     if (tool == 0) { tools[0]--; steth_t = 6.0f; osd("STETHOSCOPE ON", t); buzz(1568, 60); }
     else if (tool == 1) { tools[1]--; xray_t = 2.2f; osd("X-RAY PULSE", t); buzz(2093, 80); flash_t = 0.18f; }
     else if (tool == 2) { // drill: skip tumbler, loud
         tools[2]--; drill_flash_t = 0.8f; shake_t = 0.5f;
-        guard += 26.0f * vaults[level].guard_rate;
+        guard += (steth_t > 0 ? 15.0f : 26.0f) * vaults[level].guard_rate; // stethoscope muffles drill
         ev_scrape++; ev_alarm++;
-        osd("DRILLING!", t);
+        osd(steth_t > 0 ? "MUFFLED DRILL!" : "DRILLING!", t);
         tumbler_clunk(t);
     } else { // listen: direction + rough distance beeps
         tools[3]--; listen_t = 2.0f;
@@ -672,10 +707,16 @@ static void game_update(float dt, float t) {
             burst(CX + (rndf() - 0.5f) * 220, 90 + rndf() * 60, 4, 255, 214, 120, 36);
     } else if (state == ST_PLAY) {
         time_left -= dt;
-        guard -= dt * 0.55f; if (guard < 0) guard = 0;
+        patrol_t += dt; if (patrol_t > 18.0f) patrol_t -= 18.0f;
+        int sweep = patrol_t > 12.0f && patrol_t < 15.5f;
+        float decay = guard > 70 ? 0.22f : sweep ? 0.10f : 0.72f;
+        guard -= dt * decay; if (guard < 0) guard = 0;
+        if (sweep && fabsf(dial_vel) > 55.0f) guard += dt * 2.4f * vaults[level].guard_rate;
+        aud_tension = (int)guard;
         if (time_left <= 0) fail_vault("TIME UP - ALARM");
         else if (guard >= 100) fail_vault("GUARD CAUGHT YOU");
     } else if (state == ST_OPEN) {
+        aud_tension = 0;
         open_t = clampf(open_t + dt * 0.55f, 0, 1);
         loot_shown = lerpf(loot_shown, (float)vaults[level].loot, dt * 2.2f);
         if (rndf() < 0.55f)
@@ -746,6 +787,16 @@ static void draw_dial(float t) {
             draw_text_c((int)nx, (int)ny - 4, buf, 1, 245, 232, 200);
         }
     }
+    // per-vault accent ring + laser grid on high-security vaults
+    arc_glow(dcx, cy, 141, 0, TAU_F, vaults[level].ar, vaults[level].ag, vaults[level].ab, 0.55f);
+    if (level >= 4 && state == ST_PLAY) {
+        float lp = 0.35f + 0.3f * sinf(t * 5.0f);
+        for (int i = 0; i < 3; i++) {
+            float a = t * 0.35f + i * TAU_F / 3;
+            glow_line(dcx + 96 * cosf(a), cy + 96 * sinf(a), dcx + 138 * cosf(a), cy + 138 * sinf(a),
+                      255, 60, 70, lp);
+        }
+    }
     // x-ray zone reveal
     if (xray_t > 0 && state == ST_PLAY) {
         float frac = (combo[tumbler] - dial) / 100.0f;
@@ -753,6 +804,9 @@ static void draw_dial(float t) {
         float tol_a = vaults[level].tol / 100.0f * TAU_F;
         arc_glow(dcx, cy, 124, a - tol_a, a + tol_a, 90, 255, 170, 1.1f);
         arc_glow(dcx, cy, 108, a - tol_a, a + tol_a, 90, 255, 170, 0.7f);
+        float dfrac = (decoy[tumbler] - dial) / 100.0f;
+        float da = -PI_F / 2 + dfrac * TAU_F;
+        arc_glow(dcx, cy, 116, da - tol_a, da + tol_a, 255, 80, 80, 0.9f); // decoy marked red
     }
     // fixed marker at top
     float mx = dcx, my = cy - 140;
@@ -786,6 +840,8 @@ static void draw_dial(float t) {
             add_px(x, (int)y + 1, 60, 170, 120);
         }
         draw_text_c(180, 296, "STETHOSCOPE", 1, 140, 255, 200);
+        rect(110, 306, 140, 6, C(30, 50, 44));
+        rect(110, 306, (int)(140 * clampf(1.0f - dist / 30.0f, 0, 1)), 6, C(120, 255, 190));
     }
     (void)t;
 }
@@ -827,12 +883,23 @@ static void draw_hud(float t) {
         arc_glow(CX, CY, 171, -PI_F * 0.26f, -PI_F * 0.26f + PI_F * 0.5f * gf,
                  255, (int)(190 - 130 * gf), 60, 0.95f);
         draw_text_c(52, 214, "TIME", 1, 160, 230, 200);
-        draw_text_c(308, 214, "GUARD", 1, 255, 180, 120);
+        draw_text_c(308, 214, guard > 70 ? "HUNTING" : (patrol_t > 12 && patrol_t < 15.5f) ? "SWEEP!" : guard > 35 ? "ALERT" : "GUARD",
+                    1, 255, guard > 70 ? 90 : 180, 120);
+        snprintf(buf, sizeof(buf), "%s", vaults[level].trait);
+        draw_text_c(180, 76, buf, 1, vaults[level].ar, vaults[level].ag, vaults[level].ab);
         snprintf(buf, sizeof(buf), "%d", (int)ceilf(time_left));
         draw_text_c(52, 226, buf, 2, 235, 250, 240);
         draw_tools();
     }
-    snprintf(buf, sizeof(buf), "SCORE %d", score);
+    if (state == ST_PLAY) {
+        char hist[40] = "SET:";
+        for (int i = 0; i < tumbler && i < MAX_TUMBLERS; i++) {
+            char b2[8]; snprintf(b2, sizeof(b2), " %02d", combo[i]); strcat(hist, b2);
+        }
+        if (tumbler == 0) snprintf(hist, sizeof(hist), "PERFECT %d SLIP %d", run_perfect, run_slips);
+        draw_text_c(180, 322, hist, 1, 170, 200, 225);
+    }
+    snprintf(buf, sizeof(buf), "S%d BANK %d", score, bank);
     draw_text_c(180, 334, buf, 2, 255, 232, 180);
     if (banner_t > 0) {
         float f = clampf(banner_t, 0, 1);
@@ -899,11 +966,16 @@ static void render_ui(float t) {
         draw_text_c(180, 276, "REVERSE TO SET TUMBLER", 2, 200, 225, 255);
         draw_text_c(180, 296, "TOUCH TOOLS - DONT WAKE GUARD", 1, 255, 205, 150);
         if ((int)(t * 1.6f) & 1) draw_text_c(180, 314, "TOUCH TO CRACK", 2, 255, 240, 170);
-        snprintf(buf, sizeof(buf), "HI %d  CRACKED %d", hi_score, cracked_total);
+        snprintf(buf, sizeof(buf), "HI %d BANK %d CRACKED %d", hi_score, bank, cracked_total);
         draw_text_c(180, 222, buf, 2, 255, 214, 90);
         snprintf(buf, sizeof(buf), "VAULT %d/%d %s", level + 1, unlocked, vaults[level].name);
+        {
+            char st[8] = "---"; for (int i = 0; i < star_of(level); i++) st[i] = '*';
+            snprintf(buf, sizeof(buf), "$%d %s %s", vaults[level].loot, vaults[level].trait, st);
+            draw_text_c(180, 140, buf, 1, 255, 214, 120);
+        }
         draw_text_c(180, 118, buf, 2, 210, 225, 245);
-        draw_text_c(180, 136, "KNOB PICKS VAULT", 1, 150, 170, 200);
+        draw_text_c(180, 168, "KNOB PICKS VAULT", 1, 150, 170, 200);
     } else if (state == ST_HOWTO) {
         panel(30, 52, 300, 256);
         draw_text_c(180, 64, "HOW TO CRACK", 3, 255, 232, 175);
@@ -912,7 +984,8 @@ static void render_ui(float t) {
         draw_text_c(180, 152, "3 STOP IN ZONE - REVERSE", 2, 140, 255, 190);
         draw_text_c(180, 176, "FAST SPIN + DRILL WAKE GUARD", 2, 255, 190, 130);
         draw_text_c(180, 200, "DECOY GATES CLICK TOO", 2, 255, 170, 150);
-        draw_text_c(180, 232, "STETH XRAY DRILL LISTEN", 2, 190, 225, 255);
+        draw_text_c(180, 224, "STETH XRAY DRILL LISTEN", 2, 190, 225, 255);
+        draw_text_c(180, 246, "GUARD SWEEPS - FREEZE FAST SPIN", 1, 255, 190, 130);
         if ((int)(t * 1.6f) & 1) draw_text_c(180, 268, "TOUCH TO START", 3, 255, 240, 170);
     } else if (state == ST_PLAY) {
         draw_hud(t);
@@ -920,9 +993,15 @@ static void render_ui(float t) {
         draw_hud(t);
         draw_text_c(180, 96, "VAULT OPEN!", 4, 255, 232, 150);
         snprintf(buf, sizeof(buf), "$%d", (int)loot_shown);
+        {
+            char st[8] = "---"; for (int i = 0; i < last_rating; i++) st[i] = '*';
+            snprintf(buf, sizeof(buf), "%s GEM +$%d BANK %d", st, last_gem, bank);
+            draw_text_c(180, 176, buf, 2, 150, 255, 210);
+            snprintf(buf, sizeof(buf), "$%d", (int)loot_shown);
+        }
         draw_text_c(180, 138, buf, 5, 255, 214, 80);
         if (open_t >= 1 && state_t > 1.4f && ((int)(t * 1.6f) & 1))
-            draw_text_c(180, 300, level + 1 < 6 ? "TOUCH - NEXT VAULT" : "TOUCH - PLAY AGAIN", 2, 235, 250, 235);
+            draw_text_c(180, 300, level + 1 < VAULT_COUNT ? "TOUCH - NEXT VAULT" : "TOUCH - PLAY AGAIN", 2, 235, 250, 235);
     } else if (state == ST_FAIL) {
         panel(40, 104, 280, 164);
         draw_text_c(180, 122, "BUSTED!", 5, 255, 120, 100);
@@ -989,7 +1068,7 @@ static void handle_input(int detents, int detent_rate, int touching, int tx, int
             level += (detents > 0 ? 1 : -1);
             if (level < 0) level = 0;
             if (level > unlocked - 1) level = unlocked - 1;
-            if (level > 5) level = 5;
+            if (level > VAULT_COUNT - 1) level = VAULT_COUNT - 1;
             buzz(700 + level * 120, 26); haptic(1, 30);
         }
         if (touch_edge) { state = ST_HOWTO; state_t = 0; buzz(1175, 40); }
@@ -1002,7 +1081,7 @@ static void handle_input(int detents, int detent_rate, int touching, int tx, int
     if (state == ST_OPEN) {
         if (touch_edge && open_t >= 1 && state_t > 1.2f) {
             save_hi();
-            if (level + 1 < 6) start_vault(level + 1);
+            if (level + 1 < VAULT_COUNT) start_vault(level + 1);
             else { state = ST_TITLE; state_t = 0; }
         }
         return;
@@ -1041,7 +1120,7 @@ static void handle_input(int detents, int detent_rate, int touching, int tx, int
 }
 
 #ifndef VAULT_HOST
-// ---------- device platform (JC3636F118C, patterns from RINGWARDEN) ----------
+// ---------- device platform (JC3636F118C, patterns from RINGFALL) ----------
 #define LCD_SCLK 12
 #define LCD_CS   13
 #define LCD_D0   14
@@ -1253,6 +1332,8 @@ static void load_nvs(void) {
         if (nvs_get_i32(h, "hi", &v) == ESP_OK) hi_score = v;
         if (nvs_get_i32(h, "unlocked", &v) == ESP_OK) unlocked = v;
         if (nvs_get_i32(h, "cracked", &v) == ESP_OK) cracked_total = v;
+        if (nvs_get_i32(h, "bank", &v) == ESP_OK) bank = v;
+        if (nvs_get_i32(h, "stars", &v) == ESP_OK) stars_packed = v;
         if (nvs_get_i32(h, "vol", &v) == ESP_OK) aud_vol_pct = v;
         if (nvs_get_i32(h, "mode", &v) == ESP_OK) aud_mode = v;
         if (nvs_get_i32(h, "buzz", &v) == ESP_OK) buzzer_on = v;
@@ -1274,7 +1355,7 @@ static void load_nvs(void) {
     if (bright_pct < 20) bright_pct = 20;
     if (bright_pct > 100) bright_pct = 100;
     if (unlocked < 1) unlocked = 1;
-    if (unlocked > 6) unlocked = 6;
+    if (unlocked > VAULT_COUNT) unlocked = VAULT_COUNT;
     level = unlocked - 1;
     printf("NVS hi=%d unlocked=%d cracked=%d vol=%d mode=%d buzz=%d bright=%d\n",
            hi_score, unlocked, cracked_total, aud_vol_pct, aud_mode, buzzer_on, bright_pct);
@@ -1302,6 +1383,8 @@ static void save_hi(void) {
     nvs_set_i32(h, "hi", hi_score);
     nvs_set_i32(h, "unlocked", unlocked);
     nvs_set_i32(h, "cracked", cracked_total);
+    nvs_set_i32(h, "bank", bank);
+    nvs_set_i32(h, "stars", stars_packed);
     nvs_commit(h); nvs_close(h);
 }
 static int goto_launcher(void) {
@@ -1485,10 +1568,10 @@ void app_main(void) {
         if (ms > frame_ms_max) frame_ms_max = ms;
         frames++;
         if (frame_start - stat_us >= 1000000) {
-            printf("STATS fps=%d frame_ms avg=%.2f max=%.2f render_ms avg=%.2f max=%.2f state=%d level=%d score=%d tumbler=%d/%d dial=%.1f guard=%.0f time=%.0f detents=%ld det_rate=%d parts=%d audio=%d aud_under=%d aud_peak=%.2f aud_wr_fail=%d heap_int=%u heap_psram=%u\n",
+            printf("STATS fps=%d frame_ms avg=%.2f max=%.2f render_ms avg=%.2f max=%.2f state=%d level=%d score=%d tumbler=%d/%d dial=%.1f guard=%.0f patrol=%.1f bank=%d stars=%d time=%.0f detents=%ld det_rate=%d parts=%d audio=%d aud_under=%d aud_peak=%.2f aud_wr_fail=%d heap_int=%u heap_psram=%u\n",
                    frames, frame_ms_sum / frames, frame_ms_max,
                    render_ms_sum / frames, render_ms_max, state, level, score,
-                   tumbler, vaults[level].tumblers, dial, guard, time_left,
+                   tumbler, vaults[level].tumblers, dial, guard, patrol_t, bank, star_of(level), time_left,
                    (long)(-kc_encoder_total()), detents_sec, count_parts(), aud_ok,
                    aud_underruns, aud_peak_milli / 1000.0f, aud_wr_fail,
                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -1521,7 +1604,7 @@ int main(void) {
     bg_fb = malloc(W * H * 2);
     bg_prerender();
     audio_engine_init();
-    hi_score = 12400; unlocked = 4; cracked_total = 7; level = 2;
+    hi_score = 12400; unlocked = 8; cracked_total = 7; level = 6; bank = 42000; stars_packed = 0x155 | (2 << 12);
     float dt = 1.0f / 60.0f, t = 0;
     // title attract
     state = ST_TITLE; dial = 37;
@@ -1540,10 +1623,10 @@ int main(void) {
     printf("dial state=%d tumbler=%d dial=%.1f target=%d guard=%.0f\n",
            state, tumbler, dial, combo[tumbler], guard);
     // vault open loot reveal
-    start_vault(5);
+    start_vault(7);
     for (int i = 0; i < MAX_TUMBLERS; i++) tumbler_set[i] = 1;
     tumbler = 5; state = ST_OPEN; state_t = 2.0f; open_t = 0.82f;
-    loot_shown = 42300; score = 18900;
+    loot_shown = 142119; score = 18900; last_rating = 3; last_gem = 30000;
     for (int i = 0; i < 70; i++) { t += dt; game_update(dt, t); }
     open_t = 0.86f; state_t = 2.2f;
     render_scene(t); render_ui(t);
@@ -1581,6 +1664,13 @@ int main(void) {
     float peak = 0, rms = 0;
     for (int i = 0; i < 24000; i++) { float a = fabsf(abuf[i]); if (a > peak) peak = a; rms += abuf[i] * abuf[i]; }
     printf("audio 1s peak=%.3f rms=%.3f\n", peak, sqrtf(rms / 24000));
+    // upgrade checks: 8 vaults, patrol sweep, rating/bank/stars
+    start_vault(7); patrol_t = 13.0f; dial_vel = 90; guard = 20;
+    game_update(1.0f, t); float sweep_guard = guard;
+    score = 0; bank = 1000; stars_packed = 0; start_vault(0);
+    for (int i = 0; i < vaults[0].tumblers; i++) { tumbler = i; tumbler_clunk(t); }
+    printf("upgrade vaults=%d sweep_guard=%.1f rating=%d gem=%d bank=%d stars0=%d unlocked=%d\n",
+           VAULT_COUNT, sweep_guard, last_rating, last_gem, bank, star_of(0), unlocked);
     return 0;
 }
 #endif

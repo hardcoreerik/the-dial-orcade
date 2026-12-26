@@ -6,18 +6,18 @@
 // Traffic, peds, wanted stars + cop chase, taxi/delivery/race/getaway/
 // stunt missions, cash, garage unlocks + paint, district gates, day
 // cycle, rain, synth radio stations on the jack (no speaker on F118).
-// Platform reused from Spaghetti/RINGWARDEN: QSPI LCD, knob_controls
+// Platform reused from Spaghetti/Ringfall: QSPI LCD, knob_controls
 // direction-switch encoder (KC_ENC_SIGN=-1, CW=CW), CST816 touch,
-// DRV2605L haptics, I2S jack synth, NVS "Grand Theft Dial" + shared "knob"
+// DRV2605L haptics, I2S jack synth, NVS "gta7" + shared "knob"
 // settings, launcher escape, OTA mark-valid at title, STATS, deadline
-// pacing. Host build: -DGrand Theft Dial_HOST renders preview PPMs + logic tests.
+// pacing. Host build: -DGTA7_HOST renders preview PPMs + logic tests.
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
-#ifndef Grand Theft Dial_HOST
+#ifndef GTA7_HOST
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -38,7 +38,7 @@
 #include "esp_cpu.h"
 #include "knob_controls.h"
 #endif
-#ifdef Grand Theft Dial_HOST
+#ifdef GTA7_HOST
 #define IRAM_ATTR
 #endif
 
@@ -391,6 +391,7 @@ static float s_crash_env, s_crash_lp, s_cash_env, s_cash_ph;
 static float s_horn_env, s_horn_ph, s_check_env, s_check_ph, s_splash_env, s_splash_lp;
 static float master_ramp, duck_env;
 static int seen_crash, seen_cash, seen_horn, seen_check, seen_splash;
+static int prev_station = -1; static float jingle_env, jingle_ph;
 static void mus_step_trig(void) {
     int st = aud_station & 3, step = mus_step & 15;
     int b = pat_bass[st][step], l = pat_lead[st][step];
@@ -412,6 +413,7 @@ static void audio_render(float *out, int n) {
     if (ev_horn != seen_horn) { seen_horn = ev_horn; s_horn_env = 1.0f; }
     if (ev_check != seen_check) { seen_check = ev_check; s_check_env = 1.0f; }
     if (ev_splash != seen_splash) { seen_splash = ev_splash; s_splash_env = 1.0f; }
+    if (prev_station != (aud_station & 3)) { if (prev_station >= 0) jingle_env = 1.0f; prev_station = aud_station & 3; }
     int inten = aud_intensity;
     float bpm16 = aud_station == 1 ? 560.0f : 480.0f; // 16ths/min
     float sps = AUD_SR * 60.0f / bpm16;
@@ -439,7 +441,13 @@ static void audio_render(float *out, int n) {
         }
         if (aud_mode < 2) {
             // engine: saw through one-pole, pitch follows speed
-            float efr = 55.0f + aud_speed01 * 220.0f;
+            float efr = 55.0f + aud_speed01 * 220.0f + (inten == 2 ? 18.0f : 0); // chase load
+            if (jingle_env > 0.001f) { // station ident arpeggio
+                float jf = jingle_env > 0.66f ? 880.0f : jingle_env > 0.33f ? 1175.0f : 1568.0f;
+                jingle_ph += jf / AUD_SR; if (jingle_ph >= 1) jingle_ph -= 1;
+                sfx += sinf(jingle_ph * TAU_F) * jingle_env * 0.20f;
+                jingle_env *= 0.99955f;
+            }
             eng_ph += efr / AUD_SR; if (eng_ph >= 1) eng_ph -= 1;
             float saw = eng_ph * 2 - 1;
             eng_lp += (0.08f + aud_speed01 * 0.25f) * (saw - eng_lp);
@@ -501,7 +509,7 @@ static void buzz(int freq, int ms) {
 static void buzz_seq(const int *freqs, const int *mss, int n) {
     for (int i = 0; i < n; i++) buzz(freqs[i], mss[i]);
 }
-#ifndef Grand Theft Dial_HOST
+#ifndef GTA7_HOST
 static void buzzer_hw_set(int freq);
 #else
 static void buzzer_hw_set(int freq) { (void)freq; }
@@ -548,7 +556,7 @@ static float banner_t; static char banner[44];
 static float shake_t, flash_t;
 static int count_parts(void) { int n = 0; for (int i = 0; i < MAX_PART; i++) n += parts[i].alive; return n; }
 
-// meta (NVS "Grand Theft Dial")
+// meta (NVS "gta7")
 static int cash = 250, total_earned, car_mask = 1, sel_car, paint_idx;
 static int missions_done, hi_earned;
 static void save_meta(void);
@@ -591,7 +599,7 @@ static float hand_pulse;    // center-tap handbrake pulse timer
 
 // traffic / cops / peds / parked
 #define NTRAF 14
-typedef struct { float x, y, vx, vy, ang, spd, turn_cd; int col, alive, honk_cd; } traf_t;
+typedef struct { float x, y, vx, vy, ang, spd, turn_cd; int col, alive, honk_cd, braking, signal; } traf_t;
 static traf_t traf[NTRAF];
 #define NCOP 5
 typedef struct { float x, y, vx, vy, ang; int alive; } cop_t;
@@ -623,6 +631,7 @@ static const char *M_NAMES[5] = { "TAXI FARE", "DELIVERY", "CHECKPOINT RACE", "G
 static int mission = M_NONE, mission_stage, mission_seq;
 static float mission_x, mission_y, mission_t, mission_delay = 4.0f;
 static int race_left;
+static int mission_streak, combo_chain; static float combo_t, roadblock_x, roadblock_y, roadblock_cd;
 static float over_t; static char over_why[24];
 static int session_cash;
 
@@ -821,7 +830,7 @@ static void reset_world(int keep_cash) {
     cur_car = sel_car; cur_paint = paint_idx;
     damage = 0; wanted = 0; busted_meter = 0; drift_score = 0;
     nitro_t = 0; air_z = air_vz = air_time = 0; session_cash = 0;
-    mission = M_NONE; mission_delay = 5.0f;
+    mission = M_NONE; mission_delay = 5.0f; combo_chain = 0; combo_t = 0; roadblock_cd = 0;
     cam_x = px_; cam_y = py_;
     memset(parts, 0, sizeof(parts)); memset(skids, 0, sizeof(skids));
     memset(cops, 0, sizeof(cops));
@@ -860,16 +869,21 @@ static void start_mission(void) {
     ev_check++;
 }
 static void mission_complete(int reward) {
+    int time_bonus = mission_t > 0 ? (int)(mission_t * 2) : 0;
+    int streak_bonus = mission_streak * 75;
+    reward += time_bonus + streak_bonus;
+    mission_streak++;
     missions_done++;
     char buf[48]; snprintf(buf, sizeof(buf), "%s DONE!", M_NAMES[mission]);
     show_banner(buf);
     add_cash(reward, px_, py_, "mission");
     burst(px_, py_, 26, 120, 255, 140, 130);
-    printf("MISSION complete reward=%d done=%d cash=%d\n", reward, missions_done, cash);
+    printf("MISSION complete reward=%d time_bonus=%d streak=%d done=%d cash=%d\n", reward, time_bonus, mission_streak, missions_done, cash);
     mission = M_NONE; mission_delay = 9.0f;
     save_meta();
 }
 static void mission_fail(const char *why) {
+    mission_streak = 0;
     char buf[48]; snprintf(buf, sizeof(buf), "%s FAILED: %s", M_NAMES[mission], why);
     show_banner(buf);
     printf("MISSION fail %s %s\n", M_NAMES[mission], why);
@@ -956,7 +970,10 @@ static void update_player(float dt, int autopilot) {
     // with speed (parked = no turn, highway = planted), handbrake frees it
     float auth = clampf(spd / 130.0f, 0.0f, 1.0f) * (hand ? 1.55f : 1.0f);
     if (fwd_spd < -4) auth = -auth; // reversing flips steering like a car
-    heading += in_steer * 0.115f * car->turn * auth;
+    static float steer_smooth;
+    float steer_in = fabsf(in_steer) < 0.03f ? 0 : in_steer; // knob deadband
+    steer_smooth += (steer_in - steer_smooth) * clampf(dt * 18.0f, 0, 1);
+    heading += steer_smooth * 0.115f * car->turn * auth;
     steer_vis += (clampf(in_steer * 2.2f, -1, 1) - steer_vis) * clampf(dt * 10, 0, 1);
     in_steer = 0;
     fx = cosf(heading); fy = sinf(heading);
@@ -1070,6 +1087,8 @@ static void update_traffic(float dt) {
         }
         t->honk_cd -= dt;
         float cur = sqrtf(t->vx * t->vx + t->vy * t->vy);
+        t->braking = want_spd < cur - 8;
+        t->signal = (t->turn_cd < 1.2f && road_dist(t->x) < 90 && road_dist(t->y) < 90) ? ((int)(game_t * 3) & 1) : 0;
         cur += clampf(want_spd - cur, -190 * dt, 90 * dt);
         t->vx = fx * cur; t->vy = fy * cur;
         t->x += t->vx * dt; t->y += t->vy * dt;
@@ -1115,8 +1134,11 @@ static void update_traffic(float dt) {
             }
         } else if (d2 < 62 * 62 && player_speed() > 175 && near_cd <= 0) {
             near_cd = 1.2f;
-            add_cash(25, px_, py_, "near miss");
-            float_text(px_, py_ - 44, "NEAR MISS +$25", 255, 230, 120);
+            combo_chain = combo_t > 0 ? combo_chain + 1 : 1; combo_t = 6.0f;
+            int amt = 25 * (combo_chain > 4 ? 4 : combo_chain);
+            add_cash(amt, px_, py_, "near miss combo");
+            char cb[32]; snprintf(cb, sizeof(cb), "NEAR MISS x%d +$%d", combo_chain, amt);
+            float_text(px_, py_ - 44, cb, 255, 230, 120);
         }
     }
 }
@@ -1134,8 +1156,11 @@ static void update_peds(float dt) {
                 p->dodge_t = 0.8f;
                 if (d2 > 30 * 30 && near_cd <= 0) {
                     near_cd = 1.5f;
-                    add_cash(15, p->x, p->y, "ped near miss");
-                    float_text(p->x, p->y - 26, "CLOSE! +$15", 255, 230, 120);
+                    combo_chain = combo_t > 0 ? combo_chain + 1 : 1; combo_t = 6.0f;
+                    int amt = 15 * (combo_chain > 4 ? 4 : combo_chain);
+                    add_cash(amt, p->x, p->y, "ped near miss combo");
+                    char cb[32]; snprintf(cb, sizeof(cb), "CLOSE x%d +$%d", combo_chain, amt);
+                    float_text(p->x, p->y - 26, cb, 255, 230, 120);
                 }
             }
             float inv = 1.0f / (sqrtf(d2) + 1);
@@ -1166,7 +1191,7 @@ static void update_cops(float dt) {
         }
         if (i >= want_cops) { c->alive = 0; continue; }
         if (!c->alive) continue;
-        float tx = px_ + pvx * 0.45f, ty = py_ + pvy * 0.45f;
+        float lead = 0.30f + wanted * 0.10f; float tx = px_ + pvx * lead, ty = py_ + pvy * lead; // intercept course
         float dx = tx - c->x, dy = ty - c->y;
         float dist = sqrtf(dx * dx + dy * dy) + 1;
         if (dist > 1100) { // rubber-band respawn ahead
@@ -1312,7 +1337,21 @@ static void game_update(float dt) {
     }
     for (int i = 0; i < NSKID; i++) if (skids[i].life > 0) skids[i].life -= dt;
     for (int i = 0; i < 10; i++) if (ftxt[i].life > 0) { ftxt[i].life -= dt; ftxt[i].y -= 26 * dt; }
+    if (combo_t > 0) { combo_t -= dt; if (combo_t <= 0) combo_chain = 0; }
     if (state != ST_PLAY || attract) return;
+    // roadblock ahead at 3+ stars: cones on next intersection, slows + shakes
+    roadblock_cd -= dt;
+    if (wanted >= 3) {
+        float fx2 = cosf(heading), fy2 = sinf(heading);
+        roadblock_x = floorf((px_ + fx2 * 520) / 400.0f + 0.5f) * 400.0f;
+        roadblock_y = floorf((py_ + fy2 * 520) / 400.0f + 0.5f) * 400.0f;
+        float rdx = px_ - roadblock_x, rdy = py_ - roadblock_y;
+        if (roadblock_cd <= 0 && rdx * rdx + rdy * rdy < 54 * 54 && player_speed() > 70 && air_z < 12) {
+            roadblock_cd = 5.0f; pvx *= 0.55f; pvy *= 0.55f; shake_t = 0.35f;
+            burst(px_, py_, 18, 255, 140, 50, 120); show_banner("ROADBLOCK!");
+            printf("ROADBLOCK hit wanted=%d\n", wanted);
+        }
+    }
     // wanted decay when unseen
     int cop_near = 0;
     for (int i = 0; i < NCOP; i++) {
@@ -1354,7 +1393,8 @@ static inline int SX(float wx) { return (int)(wx - view_x); }
 static inline int SY(float wy) { return (int)(wy - view_y); }
 static float cam_yaw = -PI_F / 2;
 #define FOCAL 350.0f
-#define CAM_DIST 138.0f
+static float cam_dist_dyn = 138.0f;
+#define CAM_DIST cam_dist_dyn
 #define CAM_H 76.0f
 #define HORIZON 90.0f
 static float c3_x, c3_y, c3_fx, c3_fy, c3_rx, c3_ry;
@@ -1440,9 +1480,9 @@ static void box3d(float x, float y, float w, float h, float ht,
     for (int i = 0; i < nf; i++) {
         float sh = faces[i].shade;
         poly3d(faces[i].p, 4, fog_c((int)(r * sh), (int)(g * sh), (int)(b * sh), dist));
-        if (windows && qlevel < 2 && dist < 620) {
+        if (windows && qlevel < 2 && dist < (qlevel == 0 ? 540 : 400)) {
             // window grid on the facade (projected dots/quads)
-            int cols = (int)(w / 17), rows = (int)(ht / 21);
+            int cols = (int)(w / (qlevel ? 24 : 17)), rows = (int)(ht / (qlevel ? 28 : 21));
             if (cols > 7) cols = 7;
             if (rows > 7) rows = 7;
             for (int wy2 = 0; wy2 < rows; wy2++) for (int wx2 = 0; wx2 < cols; wx2++) {
@@ -1460,9 +1500,15 @@ static void box3d(float x, float y, float w, float h, float ht,
             }
         }
     }
+    if (windows && qlevel < 2 && dist < 520) { // awning band + roof AC unit
+        v3_t aw[4] = {{x+4,y+h+2,18},{x+w-4,y+h+2,18},{x+w-4,y+h+10,13},{x+4,y+h+10,13}};
+        if (c3_y > y + h) poly3d(aw, 4, fog_c(190, 70, 90, dist));
+    }
     // roof
     v3_t roof[4] = {{x, y, ht}, {x + w, y, ht}, {x + w, y + h, ht}, {x, y + h, ht}};
     poly3d(roof, 4, fog_c(roof_r, roof_g, roof_b, dist));
+    if (windows && qlevel < 2 && dist < 500)
+        box3d(x + w * 0.38f, y + h * 0.38f, 26, 26, 12, 150, 156, 164, 120, 126, 134, dist, 0, seed + 9);
     (void)cxm; (void)cym;
 }
 // oriented box (cars): center, heading, len/wid/height, base z
@@ -1496,7 +1542,7 @@ static void draw_car3d(float x, float y, float ang, float len, float wid,
     float dx = x - c3_x, dy = y - c3_y;
     float dist = sqrtf(dx * dx + dy * dy);
     float fx = cosf(ang), fy = sinf(ang);
-    if (dist > 380 && kind != 1) { // far car: single shaded box
+    if (dist > (qlevel >= 2 ? 270 : 380) && kind != 1) { // far car: single shaded box
         obox(x, y, ang, len, wid, wid * 0.52f, z + 3, r, g, b, dist);
         return;
     }
@@ -1531,8 +1577,10 @@ static void draw_car3d(float x, float y, float ang, float len, float wid,
     proj(x - fx * len * 0.5f, y - fy * len * 0.5f, z + 7, &sx, &sy);
     if (dist < 700) {
         float sc = clampf(FOCAL / (dist > 40 ? dist : 40), 0.4f, 3.2f);
-        disc(sx - wid * 0.30f * sc * 0.5f, sy, 1.15f * sc, C(255, 60, 50));
-        disc(sx + wid * 0.30f * sc * 0.5f, sy, 1.15f * sc, C(255, 60, 50));
+        int br = kind == 4 ? 255 : 190;
+        disc(sx - wid * 0.30f * sc * 0.5f, sy, (kind == 4 ? 1.8f : 1.15f) * sc, C(br, 50, 42));
+        disc(sx + wid * 0.30f * sc * 0.5f, sy, (kind == 4 ? 1.8f : 1.15f) * sc, C(br, 50, 42));
+        if (kind == 5) disc(sx + wid * 0.42f * sc * 0.5f, sy, 1.5f * sc, C(255, 180, 40));
     }
     if (night_k > 0.3f && dist < 520) { // headlight pool ahead
         float hx = x + fx * len * 0.92f, hy = y + fy * len * 0.92f;
@@ -1575,6 +1623,8 @@ static void push_obj(int kind, int idx, float x, float y, float w, float h, floa
     float dx = x + w / 2 - c3_x, dy = y + h / 2 - c3_y;
     float z = dx * c3_fx + dy * c3_fy;
     if (z < -60) return;
+    float xx = dx * c3_rx + dy * c3_ry;
+    if (z > 40 && fabsf(xx) > z * 1.25f + 180) return; // frustum cull
     objs[nobjs].dist = sqrtf(dx * dx + dy * dy);
     objs[nobjs].kind = kind; objs[nobjs].idx = idx;
     objs[nobjs].x = x; objs[nobjs].y = y; objs[nobjs].w = w; objs[nobjs].h = h; objs[nobjs].ht = ht;
@@ -1608,16 +1658,18 @@ static void draw_sky(float t) {
             disc(sx + 6, sy - 4, 12, C(top_r, top_g, top_b));
         }
     }
-    if (night_k > 0.45f) { // stars
-        for (int i = 0; i < 46; i++) {
+    if (night_k > 0.45f && qlevel < 3) { // stars
+        for (int i = 0; i < (qlevel >= 2 ? 22 : 46); i++) {
             int sx = (i * 79 + 23) % 360, sy = (i * 37 + 11) % 88;
             int br = (int)(night_k * (120 + (i % 5) * 24));
             add_px(sx, sy, br, br, br);
         }
     }
+    if (qlevel >= 3) return;
     // far skyline silhouette ring (parallax by yaw)
-    for (int i = 0; i < 26; i++) {
-        float a = i * TAU_F / 26;
+    int sky_n = qlevel >= 2 ? 16 : 26;
+    for (int i = 0; i < sky_n; i++) {
+        float a = i * TAU_F / sky_n;
         float rel2 = ang_diff(a, cam_yaw);
         if (fabsf(rel2) > 1.25f) continue;
         int sx = (int)(180 + rel2 * 205);
@@ -1638,12 +1690,14 @@ static void render_world(float t) {
     cam_yaw += dyaw * clampf(0.085f + fabsf(dyaw) * 0.05f, 0, 0.30f);
     float shx = shake_t > 0 ? (rndf() - 0.5f) * shake_t * 16 : 0;
     float shy = shake_t > 0 ? (rndf() - 0.5f) * shake_t * 16 : 0;
+    float spd01 = clampf(player_speed() / 340.0f, 0, 1);
+    cam_dist_dyn += ((128.0f + spd01 * 52.0f) - cam_dist_dyn) * 0.045f; // speed pull-back
     c3_fx = cosf(cam_yaw); c3_fy = sinf(cam_yaw);
     c3_rx = -c3_fy; c3_ry = c3_fx;
     c3_x = px_ - c3_fx * CAM_DIST + shx;
     c3_y = py_ - c3_fy * CAM_DIST + shy;
     view_x = px_ - 180; view_y = py_ - 180;
-    float draw_dist = qlevel == 0 ? 980 : qlevel == 1 ? 760 : qlevel == 2 ? 540 : 430;
+    float draw_dist = qlevel == 0 ? 820 : qlevel == 1 ? 600 : qlevel == 2 ? 430 : 320;
     draw_sky(t);
     // ---- ground: base + district/zone quads in view radius ----
     float gx0 = px_ - draw_dist, gy0 = py_ - draw_dist;
@@ -1679,7 +1733,7 @@ static void render_world(float t) {
         int dist = district_at(x0 + 200, y0 + 200);
         static const int ground[4][3] = {{104,108,116},{96,140,80},{88,76,110},{110,104,92}};
         float dd = sqrtf(dcx * dcx + dcy * dcy);
-        if (dd > 470) continue;
+        if (dd > 400 || qlevel >= 3) continue;
         if (z == Z_PARK) {
             quad3d(x0 + 40, y0 + 40, x0 + 360, y0 + 360, 0.4f, 62, 138, 66, dd);
             quad3d(x0 + 186, y0 + 40, x0 + 214, y0 + 360, 0.6f, 196, 180, 140, dd);
@@ -1696,11 +1750,11 @@ static void render_world(float t) {
         if (rx > 2040 && rx < 2320) continue;
         float dd = fabsf(rx - px_);
         float ry0 = py_ - 300, ry1 = py_ + draw_dist;
-        quad3d(rx - 44, ry0, rx - 40, ry1, 0.8f, 168, 164, 152, dd + 200);
-        quad3d(rx + 40, ry0, rx + 44, ry1, 0.8f, 168, 164, 152, dd + 200);
+        if (qlevel < 2) { quad3d(rx - 44, ry0, rx - 40, ry1, 0.8f, 168, 164, 152, dd + 200);
+        quad3d(rx + 40, ry0, rx + 44, ry1, 0.8f, 168, 164, 152, dd + 200); }
         quad3d(rx - 40, ry0, rx + 40, ry1, 1.0f, 52, 54, 62, dd + 200);
-        if (dd < 460)
-            for (int i = 0; i < 22; i++) {
+        if (dd < 420 && qlevel < 3)
+            for (int i = 0; i < (qlevel >= 2 ? 12 : 22); i++) {
                 float dy2 = floorf(gy0 / 44) * 44 + i * 44;
                 if (fabsf(dy2 - py_) > 460) continue;
                 if (road_dist(dy2) < 48) continue;
@@ -1712,11 +1766,11 @@ static void render_world(float t) {
         if (ry < 0 || ry > WORLD) continue;
         float dd = fabsf(ry - py_);
         float rx0 = px_ - 300, rx1 = px_ + draw_dist;
-        quad3d(rx0, ry - 44, rx1, ry - 40, 0.8f, 168, 164, 152, dd + 200);
-        quad3d(rx0, ry + 40, rx1, ry + 44, 0.8f, 168, 164, 152, dd + 200);
+        if (qlevel < 2) { quad3d(rx0, ry - 44, rx1, ry - 40, 0.8f, 168, 164, 152, dd + 200);
+        quad3d(rx0, ry + 40, rx1, ry + 44, 0.8f, 168, 164, 152, dd + 200); }
         quad3d(rx0, ry - 40, rx1, ry + 40, 1.0f, 52, 54, 62, dd + 200);
-        if (dd < 460)
-            for (int i = 0; i < 22; i++) {
+        if (dd < 420 && qlevel < 3)
+            for (int i = 0; i < (qlevel >= 2 ? 12 : 22); i++) {
                 float dx2 = floorf(gx0 / 44) * 44 + i * 44;
                 if (fabsf(dx2 - px_) > 460) continue;
                 if (road_dist(dx2) < 48) continue;
@@ -1744,6 +1798,14 @@ static void render_world(float t) {
                      {ax + ex * L + 31, ay + ey * L + 31, 1.0f},
                      {ax + ex * L - 31, ay + ey * L - 31, 1.0f}};
         poly3d(p, 4, fog_c(52, 54, 62, 380));
+    }
+    if (qlevel < 2) { // crosswalk stripes at nearest intersection
+        float ix = floorf(px_ / 400.0f + 0.5f) * 400.0f;
+        float iy = floorf(py_ / 400.0f + 0.5f) * 400.0f;
+        for (int s2 = -3; s2 <= 3; s2++) {
+            quad3d(ix - 38, iy - 58 + s2 * 4, ix + 38, iy - 55 + s2 * 4, 1.25f, 225, 228, 232, 260);
+            quad3d(ix - 58 + s2 * 4, iy - 38, ix - 55 + s2 * 4, iy + 38, 1.25f, 225, 228, 232, 260);
+        }
     }
     if (!air_unlocked() && gy1 > 2660 && gx0 < 1560)
         for (int gx = 400; gx <= 1200; gx += 400)
@@ -1815,6 +1877,7 @@ static void render_world(float t) {
     for (int oi = 0; oi < nobjs; oi++) {
         obj_t *o = &objs[oi];
         if (o->dist > draw_dist + 160) continue;
+        if (qlevel >= 3 && o->dist > 300 && (o->kind == O_TREE || o->kind == O_LIGHT || o->kind == O_PED)) continue;
         switch (o->kind) {
         case O_BUILDING: {
             int dist = district_at(o->x + 63, o->y + 63);
@@ -1856,7 +1919,7 @@ static void render_world(float t) {
             traf_t *tr = &traf[o->idx];
             const int *col = TRAF_COLS[tr->col];
             draw_car3d(tr->x, tr->y, tr->ang, 44, 21, col[0], col[1], col[2],
-                       tr->col == 5 ? 3 : 0, 0);
+                       tr->braking ? 4 : tr->signal ? 5 : tr->col == 5 ? 3 : 0, 0);
             break;
         }
         case O_CAR_COP:
@@ -1889,6 +1952,11 @@ static void render_world(float t) {
                      fog_c(col[0], col[1], col[2], o->dist));
                 disc(sx, syt + bob * 0.3f, clampf(3.4f * sc * 0.14f, 1.2f, 8),
                      fog_c(232, 190, 150, o->dist));
+                if (pd->dodge_t > 0) { // arms up while dodging
+                    glow_line(sx, (syb+syt)/2, sx - 7*sc*0.14f, syt, col[0], col[1], col[2], 0.9f);
+                    glow_line(sx, (syb+syt)/2, sx + 7*sc*0.14f, syt, col[0], col[1], col[2], 0.9f);
+                }
+                if (rain_amt > 0.35f) disc(sx, syt - 5*sc*0.14f, clampf(8*sc*0.14f,2,16), fog_c(70,90,200,o->dist));
             }
             break;
         }
@@ -1932,6 +2000,12 @@ static void render_world(float t) {
         }
         }
     }
+    if (wanted >= 3 && state == ST_PLAY) { // roadblock cones + cruiser bar
+        for (int i = -3; i <= 3; i++)
+            obox(roadblock_x + i * 16, roadblock_y, 0, 9, 9, 15, 0, 245, 120, 35, 420);
+        float sx, sy; float d = proj(roadblock_x, roadblock_y, 42, &sx, &sy);
+        if (d > 24 && sx > 30 && sx < 330) draw_text_c((int)sx, (int)sy, "ROADBLOCK", 1, 255, 190, 110);
+    }
     // mission beacon (beam + ring)
     if (mission != M_NONE && state == ST_PLAY) {
         float sx, sy0, sy1;
@@ -1961,7 +2035,7 @@ static void render_world(float t) {
         }
     }
     // particles (billboards)
-    for (int i = 0; i < MAX_PART; i++) {
+    for (int i = 0; i < MAX_PART; i += (qlevel >= 2 ? 2 : 1)) {
         part_t *p = &parts[i];
         if (!p->alive) continue;
         float sx, sy;
@@ -2030,15 +2104,20 @@ static void draw_minimap(float t) {
     const int cx = 80, cy = 80, r = 38;
     disc(cx, cy, r + 3, C(14, 18, 30));
     if (bg_fb) {
-        float scale = 1500.0f / (2 * r); // world px per minimap px
-        for (int y = -r; y <= r; y++) {
+        float mm_span = 1100.0f + clampf(player_speed() / 340.0f, 0, 1) * 800.0f; // zoom out at speed
+        float scale = mm_span / (2 * r);
+        int mm_step = qlevel >= 1 ? 2 : 1;
+        for (int y = -r; y <= r; y += mm_step) {
             int dxm = (int)sqrtf((float)(r * r - y * y));
-            for (int x = -dxm; x <= dxm; x++) {
+            for (int x = -dxm; x <= dxm; x += mm_step) {
                 float wx = px_ + x * scale, wy = py_ + y * scale;
                 int mx = (int)(wx * MM / WORLD), my = (int)(wy * MM / WORLD);
                 uint16_t c = (mx < 0 || my < 0 || mx >= MM || my >= MM)
                              ? C(28, 92, 156) : bg_fb[my * W + mx];
                 g_fb[(cy + y) * W + cx + x] = c;
+                if (mm_step == 2 && cx + x + 1 < W) g_fb[(cy + y) * W + cx + x + 1] = c;
+                if (mm_step == 2 && cy + y + 1 < H) g_fb[(cy + y + 1) * W + cx + x] = c;
+                if (mm_step == 2 && cx + x + 1 < W && cy + y + 1 < H) g_fb[(cy + y + 1) * W + cx + x + 1] = c;
             }
         }
     }
@@ -2075,11 +2154,26 @@ static void draw_hud(float t) {
         int sx = 180 + (i - 2) * 26, sy = 52;
         int on = i < wanted;
         int sr = on ? 255 : 84, sg = on ? ((int)(t * 4) & 1 ? 120 : 214) : 92, sb = on ? 70 : 108;
-        for (int k = 0; k < 5; k++) {
+        if (qlevel < 2) for (int k = 0; k < 5; k++) {
             float a = -PI_F / 2 + k * TAU_F / 5;
             glow_line(sx, sy, sx + cosf(a) * 9, sy + sinf(a) * 9, sr, sg, sb, 1.0f);
         }
         disc(sx, sy, 3.2f, C(sr, sg, sb));
+    }
+    if (wanted > 0 && wanted_cool > 0) { // cop-lost cooldown bar
+        rect(140, 98, 80, 5, C(40, 44, 60));
+        rect(140, 98, (int)(80 * clampf(wanted_cool / 12.0f, 0, 1)), 5, C(120, 220, 255));
+    }
+    if (combo_chain > 1 && combo_t > 0) {
+        snprintf(buf, sizeof(buf), "COMBO x%d", combo_chain);
+        text_s(180, 108, buf, 2, 255, 224, 110);
+    }
+    if (mission != M_NONE) { // edge arrow toward blip relative heading
+        float ma = atan2f(mission_y - py_, mission_x - px_);
+        float rel = ang_diff(ma, heading);
+        int ax = 180 + (int)(sinf(rel) * 118), ay = 180 - (int)(cosf(rel) * 118);
+        disc(ax, ay, 11, C(255, 205, 60));
+        draw_text_c(ax, ay - 6, "!", 2, 60, 44, 10);
     }
     // radio station (tap top to cycle)
     snprintf(buf, sizeof(buf), "%s", STATION_NAMES[aud_station & 3]);
@@ -2192,17 +2286,28 @@ static void draw_garage(float t) {
             draw_text_c(272, y + 2, buf, 2, 255, cash >= CARS[i].cost ? 224 : 110, 120);
         }
     }
+    { // selected car stat bars: speed / accel / grip / armor
+        const car_t *sc2 = &CARS[gar_sel];
+        const char *labs[4] = {"SPD", "ACC", "GRP", "ARM"};
+        float vals[4] = {sc2->top / 360.0f, sc2->accel / 280.0f, sc2->grip / 9.0f, sc2->armor / 2.4f};
+        for (int i2 = 0; i2 < 4; i2++) {
+            int bx2 = 62 + i2 * 66;
+            draw_text_c(bx2 + 24, 264, labs[i2], 1, 200, 220, 240);
+            rect(bx2, 276, 48, 6, C(48, 54, 76));
+            rect(bx2, 276, (int)(48 * clampf(vals[i2], 0, 1)), 6, C(90, 230, 170));
+        }
+    }
     snprintf(buf, sizeof(buf), "PAINT: %s (TAP HERE)", PAINT_NAMES[paint_idx % 8]);
-    draw_text_c(180, 276, buf, 1, 255, 200, 230);
+    draw_text_c(180, 284, buf, 1, 255, 200, 230);
     if (!east_unlocked()) {
         snprintf(buf, sizeof(buf), "NEON EAST AT $%d EARNED (%d)", EAST_UNLOCK_EARN, total_earned);
-        draw_text_c(180, 292, buf, 1, 170, 200, 240);
+        draw_text_c(180, 296, buf, 1, 170, 200, 240);
     } else if (!air_unlocked()) {
         snprintf(buf, sizeof(buf), "AIRPORT AT $%d EARNED (%d)", AIR_UNLOCK_EARN, total_earned);
-        draw_text_c(180, 292, buf, 1, 170, 200, 240);
-    } else draw_text_c(180, 292, "ALL DISTRICTS OPEN", 1, 150, 255, 190);
-    if (gar_arm && t < gar_arm_t) text_s(180, 308, "TAP AGAIN TO BUY", 2, 255, 210, 110);
-    else draw_text_c(180, 310, "KNOB SCROLL  TAP BUY/DRIVE  GEAR BACK", 1, 190, 205, 230);
+        draw_text_c(180, 296, buf, 1, 170, 200, 240);
+    } else draw_text_c(180, 296, "ALL DISTRICTS OPEN", 1, 150, 255, 190);
+    if (gar_arm && t < gar_arm_t) text_s(180, 312, "TAP AGAIN TO BUY", 2, 255, 210, 110);
+    else draw_text_c(180, 316, "KNOB SCROLL  TAP BUY/DRIVE  GEAR BACK", 1, 190, 205, 230);
 }
 static void render_ui(float t) {
     char buf[64];
@@ -2273,7 +2378,7 @@ static float knob_gain(float det_per_sec) {
 }
 
 // ---------- input / state transitions ----------
-#ifndef Grand Theft Dial_HOST
+#ifndef GTA7_HOST
 static int goto_launcher(void);
 static void set_brightness(int pct);
 #else
@@ -2467,7 +2572,7 @@ static void handle_input(int detents, float knob_steps, int touching, int tx, in
 }
 static void state_update(float dt) { state_t += dt; }
 
-#ifndef Grand Theft Dial_HOST
+#ifndef GTA7_HOST
 // ---------- platform: Guition JC3636F118C ----------
 #define LCD_SCLK 12
 #define LCD_CS   13
@@ -2723,7 +2828,7 @@ static void encoder_init(void) {
 static void load_nvs(void) {
     nvs_handle_t h;
     int32_t v;
-    if (nvs_open("Grand Theft Dial", NVS_READONLY, &h) == ESP_OK) {
+    if (nvs_open("gta7", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_i32(h, "cash", &v) == ESP_OK) cash = v;
         if (nvs_get_i32(h, "earned", &v) == ESP_OK) total_earned = v;
         if (nvs_get_i32(h, "cars", &v) == ESP_OK) car_mask = v;
@@ -2766,7 +2871,7 @@ static void load_nvs(void) {
 }
 static void save_meta(void) {
     nvs_handle_t h;
-    if (nvs_open("Grand Theft Dial", NVS_READWRITE, &h) == ESP_OK) {
+    if (nvs_open("gta7", NVS_READWRITE, &h) == ESP_OK) {
         nvs_set_i32(h, "cash", cash);
         nvs_set_i32(h, "earned", total_earned);
         nvs_set_i32(h, "cars", car_mask);
@@ -2779,7 +2884,7 @@ static void save_meta(void) {
 }
 static void save_settings(void) {
     nvs_handle_t h;
-    if (nvs_open("Grand Theft Dial", NVS_READWRITE, &h) == ESP_OK) {
+    if (nvs_open("gta7", NVS_READWRITE, &h) == ESP_OK) {
         nvs_set_i32(h, "vol", aud_vol_pct);
         nvs_set_i32(h, "mode", aud_mode);
         nvs_set_i32(h, "buzz", buzzer_on);
@@ -2793,7 +2898,7 @@ static void save_settings(void) {
         nvs_set_i32(h, "mode", aud_mode);
         nvs_set_i32(h, "buzz", buzzer_on);
         nvs_set_i32(h, "bright", bright_pct);
-        nvs_set_i32(h, "last", 7); // Grand Theft Dial is ota_7: launcher reopens on this card
+        nvs_set_i32(h, "last", 7); // GTA 7 is ota_7: launcher reopens on this card
         nvs_commit(h); nvs_close(h);
     }
 }
@@ -2909,7 +3014,7 @@ static void audio_task(void *arg) {
 }
 
 void app_main(void) {
-    printf("\n=== Grand Theft Dial Dialami City - open world dial driving ===\n");
+    printf("\n=== GRAND THEFT DIAL Dialami City - open world dial driving ===\n");
     printf("Controls: knob=steer, hold right=gas, hold left=brake/reverse, center=handbrake/drift, tap top=radio, gear=settings\n");
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -2934,7 +3039,7 @@ void app_main(void) {
     disc(180, 138, 72, C(255, 150, 80));
     disc(180, 138, 56, C(255, 110, 170));
     rect(60, 150, 240, 8, C(60, 220, 255));
-    draw_text_c(180, 222, "Grand Theft Dial", 6, 255, 240, 250);
+    draw_text_c(180, 222, "GRAND THEFT DIAL", 3, 255, 240, 250);
     draw_text_c(180, 272, "DIALAMI CITY", 2, 255, 190, 220);
     draw_text_c(180, 302, "LOADING CITY...", 2, 170, 225, 255);
     xSemaphoreTake(trans_done, portMAX_DELAY);
@@ -2966,7 +3071,7 @@ void app_main(void) {
     int was_touching = 0;
     int64_t prev_frame_start = esp_timer_get_time();
     int64_t deadline = prev_frame_start + 16667;
-    float render_ema = 8.0f;
+    float render_ema = 11.0f;
     int q_cooldown = 0, q_up_frames = 0;
     while (1) {
         int64_t frame_start = esp_timer_get_time();
@@ -3002,10 +3107,10 @@ void app_main(void) {
         render_ema += ((float)render_ms - render_ema) * 0.05f;
         // adaptive quality: shed glow/particles before shedding fps
         if (q_cooldown > 0) q_cooldown--;
-        if (render_ema > 12.5f && qlevel < 3 && q_cooldown == 0) {
+        if (render_ema > 10.5f && qlevel < 3 && q_cooldown == 0) {
             qlevel++; q_cooldown = 60; q_up_frames = 0;
             printf("QUALITY down q=%d render_ema=%.2f\n", qlevel, render_ema);
-        } else if (render_ema < 7.0f && qlevel > 0) {
+        } else if (render_ema < 6.0f && qlevel > 0) {
             if (++q_up_frames > 240 && q_cooldown == 0) {
                 qlevel--; q_cooldown = 60; q_up_frames = 0;
                 printf("QUALITY up q=%d render_ema=%.2f\n", qlevel, render_ema);
@@ -3123,7 +3228,7 @@ static void logic_tests(void) {
     CHECK(mission_stage == 1, "taxi pickup stage");
     px_ = mission_x; py_ = mission_y; pvx = pvy = 0;
     update_mission_pickups(1.0f / 60);
-    CHECK(mission == M_NONE && cash == 600 && missions_done >= 1, "taxi pays $350");
+    CHECK(mission == M_NONE && cash > 600 && missions_done >= 1, "taxi pays base+time bonus");
     // garage buy flow via input
     cash = 2000; car_mask = 1; sel_car = 0;
     state = ST_GARAGE; gar_sel = 2; gar_arm = 0;
@@ -3164,6 +3269,17 @@ static void logic_tests(void) {
     CHECK(mission != M_NONE, "script mission assigned");
     printf("SCRIPTED cash=%d wanted=%d spd=%.0f pos=%.0f,%.0f mission=%d\n",
            cash, wanted, player_speed(), px_, py_, mission);
+    reset_world(1); state = ST_PLAY; attract = 0; cash = 0; mission_streak = 2;
+    mission = M_TAXI; mission_t = 40; mission_complete(350);
+    CHECK(cash == 350 + 80 + 150 && mission_streak == 3, "mission streak+time bonus");
+    combo_chain = 3; combo_t = 5; game_update(6.0f);
+    CHECK(combo_chain == 0, "combo expires");
+    wanted = 3; heading = 0; px_ = 400; py_ = 400; pvx = 200; pvy = 0; roadblock_cd = 0;
+    game_update(1.0f / 60);
+    CHECK(roadblock_x == 800 && roadblock_y == 400, "roadblock ahead intersection");
+    traf[0].x = px_ + 50; traf[0].y = py_; traf[0].ang = 0; traf[0].vx = 100; traf[0].vy = 0; traf[0].alive = 1;
+    update_traffic(1.0f / 60);
+    CHECK(traf[0].braking == 1, "traffic brake lights");
     printf("LOGIC TESTS %s (%d fails)\n", fails ? "FAIL" : "PASS", fails);
 }
 static void pose_city(void) {
@@ -3235,11 +3351,11 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 240; i++) { t += dt; state_update(dt); game_update(dt); }
     t = 3.4f; osd_until = 0; banner_t = 0; cash = 1850; wanted = 0; damage = 0; cam_yaw = heading;
     render_scene(t); render_ui(t);
-    write_ppm("grand-theft-dial-title.ppm");
+    write_ppm("gta7-title.ppm");
     // city driving + mission
     pose_city();
     t = 8.0f; render_scene(t); render_ui(t);
-    write_ppm("grand-theft-dial-city.ppm");
+    write_ppm("gta7-city.ppm");
     // chase: neon east night, cops, rain
     pose_city();
     px_ = 2450; py_ = 818; heading = 0; pvx = 260; pvy = 0;
@@ -3254,7 +3370,7 @@ int main(int argc, char **argv) {
     cops[1].x = 2290; cops[1].y = 860; cops[1].ang = -0.2f; cops[1].alive = 1;
     cops[2].x = 2560; cops[2].y = 760; cops[2].ang = 2.8f; cops[2].alive = 1;
     render_scene(t); render_ui(t);
-    write_ppm("grand-theft-dial-chase.ppm");
+    write_ppm("gta7-chase.ppm");
     // mission checkpoint race at beach/boardwalk dusk
     pose_city();
     px_ = 2940; py_ = 1200; heading = -PI_F / 2; pvx = 0; pvy = -190;
@@ -3266,11 +3382,11 @@ int main(int argc, char **argv) {
     banner_t = 0; busted_meter = 0; air_z = air_vz = 0; osd_until = 0; cash = 1850; wanted = 0; damage = 10; cam_yaw = heading;
     mission = M_RACE; race_left = 3; mission_x = 2940; mission_y = 1040; mission_t = 61;
     render_scene(t); render_ui(t);
-    write_ppm("grand-theft-dial-mission.ppm");
+    write_ppm("gta7-mission.ppm");
     // garage
     state = ST_GARAGE; gar_sel = 2;
     render_scene(t); render_ui(t);
-    write_ppm("grand-theft-dial-garage.ppm");
+    write_ppm("gta7-garage.ppm");
     // render bench: chase scene worst-ish
     pose_city(); wanted = 5; rain_amt = 1; day_t = 0.78f;
     for (int i = 0; i < 120; i++) game_update(dt);

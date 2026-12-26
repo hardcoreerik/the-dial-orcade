@@ -1,7 +1,7 @@
-// KNOB LAUNCHER — OTA-slot game launcher for Guition JC3636F118C (ESP32-S31)
-// factory partition = this launcher; ota_0 = ElfOffRoad, ota_1 = RINGWARDEN,
+// KNOB LAUNCHER Ã¢â‚¬â€ OTA-slot game launcher for Guition JC3636F118C (ESP32-S31)
+// factory partition = this launcher; ota_0 = ElfOffRoad, ota_1 = RINGFALL,
 // ota_2 = SIGNAL HUNTER, ota_3 = VAULTBREAKER, ota_4 = RINGBREAK,
-// ota_5 = TUBEFALL, ota_6 = SPAGHETTI SMITH, ota_7 = empty (1.5MB, 8 slots).
+// ota_5 = TUBEFALL, ota_6 = SPAGHETTI SMITH, ota_7 = GRAND THEFT DIAL (1.5MB, 8 slots).
 // Controls: shared knob_controls module (direction-switch encoder,
 // A fall = +1 / B fall = -1 raw; carousel sign mapped in app_main:
 // B/CW = +1 next card from the right, A/CCW = -1 previous card left).
@@ -81,7 +81,7 @@ static inline float rndf(void) { return (rnd32() >> 8) * (1.0f / 16777216.0f); }
 static inline float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
-// ---------- drawing primitives (ElfOffRoad/RINGWARDEN proven) ----------
+// ---------- drawing primitives (ElfOffRoad/RINGFALL proven) ----------
 // Integer RGB565 add/blend (byte-swapped storage). Same visual result as
 // the old unpack->C() path within 1 LSB/channel, ~5x fewer ops, no clamps
 // branches on 8-bit channels. Sequential row loops below use these on raw
@@ -442,13 +442,13 @@ typedef struct {
 } slot_t;
 static slot_t slots[NSLOTS] = {
     {"ELFOFFROAD",    "KNOB EDITION",  "ota_0", 0x10, 0, "", "", 0, 1536, 120, 255, 150, NULL},
-    {"RINGWARDEN",      "ARENA SHOOTER", "ota_1", 0x11, 0, "", "", 0, 1536, 110, 210, 255, NULL},
+    {"RINGWARDEN",    "ARENA SHOOTER", "ota_1", 0x11, 0, "", "", 0, 1536, 110, 210, 255, NULL},
     {"SIGNAL HUNTER", "RF SPECTRUM",   "ota_2", 0x12, 0, "", "", 0, 1536, 255, 170,  60, NULL},
     {"VAULTBREAKER",  "SAFE CRACKER",  "ota_3", 0x13, 0, "", "", 0, 1536, 255, 200,  80, NULL},
     {"RINGBREAK",     "360 BREAKOUT",  "ota_4", 0x14, 0, "", "", 0, 1536, 255, 110, 150, NULL},
     {"TUBEFALL",      "TUBE FLYER",    "ota_5", 0x15, 0, "", "", 0, 1536,  40, 230, 255, NULL},
     {"SPAGHETTI",     "SMITH TWIRL",   "ota_6", 0x16, 0, "", "", 0, 1536, 255, 120,  60, NULL},
-    {"EMPTY SLOT",    "NEXT GAME",     "ota_7", 0x17, 0, "", "", 0, 1536, 255, 190, 110, NULL},
+    {"GRAND THEFT DIAL",         "DIALAMI CITY",  "ota_7", 0x17, 0, "", "", 0, 1536, 255, 110, 190, NULL},
 };
 static int selected;          // card index
 static float carousel;        // animated position (spring toward carousel_target)
@@ -579,7 +579,7 @@ static void icon_elf(float cx, float cy, float s, float dim, float t) {
     disc(cx + 3*s, cy - 8*s + bob, 2.6f*s, C((int)(255*dim), (int)(214*dim), (int)(90*dim)));
     ring_glow(cx, cy, 52 * s, 5 * s, 120, 255, 150, 0.55f * dim);
 }
-static void icon_RINGWARDEN(float cx, float cy, float s, float dim, float t) {
+static void icon_ringfall(float cx, float cy, float s, float dim, float t) {
     disc(cx, cy, 52 * s, C((int)(10*dim), (int)(18*dim), (int)(44*dim)));
     static float star_dx[26], star_dy[26];
     static int star_init;
@@ -870,6 +870,64 @@ static void icon_spaghetti(float cx, float cy, float s, float dim, float t) {
     ring_glow(cx, cy, 50 * s, 3 * s, 255, 140, 70, 0.55f * dim);
 }
 
+static void icon_gta7(float cx, float cy, float s, float dim, float t) {
+    // Dialami sunset: skyline, palm silhouettes, road, sports car, stars
+    disc(cx, cy, 52 * s, C((int)(26*dim), (int)(20*dim), (int)(52*dim)));
+    disc(cx, cy - 8*s, 34 * s, C((int)(255*dim), (int)(150*dim), (int)(80*dim))); // sun
+    disc(cx, cy - 8*s, 27 * s, C((int)(255*dim), (int)(110*dim), (int)(170*dim)));
+    for (int i = 0; i < 4; i++) // sunset scanlines
+        for (int j = 0; j < (int)(3*s)+1; j++)
+            span((int)(cy + (2 + i*7)*s) + j, (int)(cx - 30*s), (int)(cx + 30*s),
+                 C((int)(26*dim), (int)(20*dim), (int)(52*dim)));
+    // skyline blocks
+    static const float bld[7][3] = {{-46,18,13},{-34,30,11},{-22,14,12},{-9,36,12},
+                                    {4,22,11},{16,32,12},{29,16,13}};
+    for (int i = 0; i < 7; i++) {
+        float bx = cx + bld[i][0]*s, bh = bld[i][1]*s, bw = bld[i][2]*s;
+        for (int j = 0; j < (int)bh; j++)
+            span((int)(cy + 26*s) - j, (int)bx, (int)(bx + bw),
+                 C((int)(38*dim), (int)(44*dim), (int)(84*dim)));
+        for (int wnd = 0; wnd < 5; wnd++) { // lit windows
+            int wx = (int)(bx + (2 + (wnd*7 + i*3) % 8)*s);
+            int wy = (int)(cy + 22*s - ((wnd*11 + i*5) % (int)(bld[i][1]-4))*s);
+            add_px(wx, wy, (int)(90*dim), (int)(70*dim), (int)(26*dim));
+        }
+    }
+    // road trapezoid + dashes
+    float rx[4] = {cx - 13*s, cx + 13*s, cx + 44*s, cx - 44*s};
+    float ry[4] = {cy + 24*s, cy + 24*s, cy + 52*s, cy + 52*s};
+    poly_fill(rx, ry, 4, C((int)(40*dim), (int)(42*dim), (int)(52*dim)));
+    for (int i = 0; i < 3; i++) {
+        float yy = cy + (30 + i*8)*s, ww = (2 + i*1.6f)*s;
+        for (int j = 0; j < (int)(4*s)+1; j++)
+            span((int)yy + j, (int)(cx - ww/2), (int)(cx + ww/2),
+                 C((int)(250*dim), (int)(215*dim), (int)(90*dim)));
+    }
+    // sports car (rear 3/4 silhouette) with neon underglow
+    float bob = sinf(t * 7.0f) * 0.8f * s;
+    ring_glow(cx, cy + 40*s + bob, 21*s, 4*s, 255, 70, 190, 0.65f * dim);
+    float carx[4] = {cx - 21*s, cx + 21*s, cx + 17*s, cx - 17*s};
+    float cary[4] = {cy + 38*s + bob, cy + 38*s + bob, cy + 26*s + bob, cy + 26*s + bob};
+    poly_fill(carx, cary, 4, C((int)(225*dim), (int)(45*dim), (int)(90*dim)));
+    float cabx[4] = {cx - 12*s, cx + 12*s, cx + 9*s, cx - 9*s};
+    float caby[4] = {cy + 27*s + bob, cy + 27*s + bob, cy + 19*s + bob, cy + 19*s + bob};
+    poly_fill(cabx, caby, 4, C((int)(30*dim), (int)(42*dim), (int)(62*dim)));
+    disc(cx - 15*s, cy + 34*s + bob, 3.2f*s, C((int)(255*dim), (int)(60*dim), (int)(50*dim)));
+    disc(cx + 15*s, cy + 34*s + bob, 3.2f*s, C((int)(255*dim), (int)(60*dim), (int)(50*dim)));
+    disc(cx - 18*s, cy + 41*s + bob, 4.6f*s, C((int)(14*dim), (int)(14*dim), (int)(18*dim)));
+    disc(cx + 18*s, cy + 41*s + bob, 4.6f*s, C((int)(14*dim), (int)(14*dim), (int)(18*dim)));
+    // wanted stars
+    for (int i = 0; i < 3; i++) {
+        float sx = cx + (i - 1) * 17*s, sy = cy - 40*s;
+        for (int k = 0; k < 5; k++) {
+            float a = -1.5708f + k * TAU_F / 5;
+            glow_line(sx, sy, sx + cosf(a)*6*s, sy + sinf(a)*6*s, 255, 214, 80, 0.95f * dim);
+        }
+        disc(sx, sy, 2.2f*s, C((int)(255*dim), (int)(214*dim), (int)(80*dim)));
+    }
+    ring_glow(cx, cy, 50 * s, 3 * s, 255, 110, 190, 0.6f * dim);
+}
+
 static void icon_empty(float cx, float cy, float s, float dim, float t) {
     disc(cx, cy, 52 * s, C((int)(22*dim), (int)(22*dim), (int)(30*dim)));
     for (int i = 0; i < 24; i++) { // dashed ring
@@ -930,13 +988,13 @@ static void render(float t) {
                   (int)(14 * dim), (int)(20 * dim), (int)(34 * dim), is_sel ? 205 : 165,
                   sl->r, sl->g, sl->b, is_sel ? 0.95f : 0.4f);
             if (i == 0) icon_elf(cx, cy - 34 * scale, scale, dim, t);
-            else if (i == 1) icon_RINGWARDEN(cx, cy - 34 * scale, scale, dim, t);
+            else if (i == 1) icon_ringfall(cx, cy - 34 * scale, scale, dim, t);
             else if (i == 2) icon_signal(cx, cy - 34 * scale, scale, dim, t);
             else if (i == 3) icon_vault(cx, cy - 34 * scale, scale, dim, t);
             else if (i == 4) icon_ringbreak(cx, cy - 34 * scale, scale, dim, t);
             else if (i == 5) icon_tube(cx, cy - 34 * scale, scale, dim, t);
             else if (i == 6) icon_spaghetti(cx, cy - 34 * scale, scale, dim, t);
-            else icon_empty(cx, cy - 34 * scale, scale, dim, t);
+            else icon_gta7(cx, cy - 34 * scale, scale, dim, t);
             const char *title = sl->label;
             int ts = (scale > 0.8f && strlen(title) <= 10) ? 3 : 2;
             draw_text_c((int)cx, (int)(cy + 34 * scale), title, ts,
@@ -1153,7 +1211,7 @@ static void handle_input(int detents, int touching, int tx, int ty,
 }
 
 #ifndef LAUNCHER_HOST
-// ---------- platform (RINGWARDEN/ElfOffRoad proven) ----------
+// ---------- platform (RINGFALL/ElfOffRoad proven) ----------
 #define LCD_SCLK 12
 #define LCD_CS   13
 #define LCD_D0   14
@@ -1611,6 +1669,7 @@ int main(void) {
     slots[4].valid = 1; snprintf(slots[4].version, 24, "1"); slots[4].img_kb = 360;
     slots[5].valid = 1; snprintf(slots[5].version, 24, "1"); slots[5].img_kb = 410;
     slots[6].valid = 1; snprintf(slots[6].version, 24, "1"); slots[6].img_kb = 420;
+    slots[7].valid = 1; snprintf(slots[7].version, 24, "1"); slots[7].img_kb = 430;
     last_game = 1; selected = 1; carousel = carousel_target = 1.0f;
     float t = 2.4f;
     for (int i = 0; i < 30; i++) { t += 1.0f / 60; handle_input(0, 0, -1, -1, 0, 1.0f / 60, t); }
@@ -1628,6 +1687,9 @@ int main(void) {
     selected = 6; carousel = carousel_target = 6.0f; t += 1.0f;
     render(t);
     write_ppm("knob-launcher-spaghetti.ppm");
+    selected = 7; carousel = carousel_target = 7.0f; t += 1.0f;
+    render(t);
+    write_ppm("knob-launcher-gta7.ppm");
     settings_open = 1; render(t);
     write_ppm("knob-launcher-settings.ppm");
     printf("host preview done\n");

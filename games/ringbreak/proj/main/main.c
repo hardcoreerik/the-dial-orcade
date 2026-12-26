@@ -89,7 +89,12 @@ static inline void blend_px(int x, int y, int r, int g, int b, int a) { // a 0..
     int cr = ((v >> 11) & 31) << 3, cg = ((v >> 5) & 63) << 2, cb = (v & 31) << 3;
     *p = C(cr + ((r - cr) * a >> 8), cg + ((g - cg) * a >> 8), cb + ((b - cb) * a >> 8));
 }
-static int qlevel; // adaptive quality 0=high 1=med 2=low (set by frame EMA)
+static int qlevel = 1; // start med, earn high after sustained fast frames (locked-60 first)
+#define TRIG_N 1024
+static float trig_sin[TRIG_N]; static int trig_ready;
+static void trig_init(void){ if(trig_ready) return; trig_ready=1; for(int i=0;i<TRIG_N;i++) trig_sin[i]=sinf(i*TAU_F/TRIG_N); }
+static inline float fast_sin(float a){ int i=(int)(a*(TRIG_N/TAU_F)); i&=TRIG_N-1; return trig_sin[i]; }
+static inline float fast_cos(float a){ int i=(int)(a*(TRIG_N/TAU_F))+(TRIG_N/4); i&=TRIG_N-1; return trig_sin[i]; }
 static void span(int y, int x0, int x1, uint16_t c) {
     if (y < 0 || y >= H) return;
     if (x0 < 0) x0 = 0;
@@ -305,6 +310,7 @@ static volatile int aud_vol_pct = 100;
 static volatile int buzzer_on = 1;
 static volatile int aud_intensity;   // 0 title 1 play 2 boss 3 over
 static volatile int ev_zap, ev_boom, ev_power, ev_nova, ev_hit, ev_dash, ev_tick, ev_beep;
+static volatile int aud_tick_hz = 2100;
 static volatile int aud_underruns, aud_peak_milli, aud_wr_fail;
 static float mfreq[128];
 static uint32_t aud_rng = 22222u;
@@ -441,7 +447,7 @@ static void audio_render(float *out, int n) {
                 sfx += sinf(s_beep_ph * TAU_F) * 0.45f;
             }
             if (s_tick_env > 0.001f) {
-                s_tick_ph += 2100.0f / AUD_SR; if (s_tick_ph >= 1) s_tick_ph -= 1;
+                s_tick_ph += aud_tick_hz / AUD_SR; if (s_tick_ph >= 1) s_tick_ph -= 1;
                 sfx += sinf(s_tick_ph * TAU_F) * s_tick_env * 0.18f;
                 s_tick_env *= 0.9975f;
             }
@@ -492,7 +498,7 @@ static void buzzer_update(int dt_ms) {
 // chrome ball sprite + glow sprites prerendered, paddle shaded per-frame
 // over its sector only. Per frame: memcpy scene + dynamics = 60fps.
 enum { ST_TITLE, ST_INTRO, ST_PLAY, ST_OVER, ST_UNLOCKS };
-enum { PU_WIDE, PU_MULTI, PU_LASER, PU_FIRE, PU_SLOW, PU_SHIELD, PU_LIFE, PU_MAGNET, PU_COUNT };
+enum { PU_WIDE, PU_MULTI, PU_LASER, PU_FIRE, PU_SLOW, PU_SHIELD, PU_LIFE, PU_MAGNET, PU_NOVA, PU_STAR, PU_COUNT };
 enum { UN_WIDE, UN_SHIELD, UN_LIFE, UN_TRAIL, UN_SKIN_GOLD, UN_SKIN_ICE, UN_SKIN_VOID, UN_COUNT };
 static const char *UN_NAMES[UN_COUNT] = {
     "START WIDE PADDLE", "START SHIELD", "EXTRA LIFE", "COMET TRAIL",
@@ -532,12 +538,13 @@ static int state = ST_TITLE;
 static float state_t, game_t, timescale = 1.0f, slowmo_t;
 static float paddle_ang = -PI_F / 2, paddle_target = -PI_F / 2, paddle_vel;
 static float paddle_half = 0.30f; // radians half-width
-static float wide_t, fire_t, slow_t, magnet_t, laser_t, shield_t;
+static float wide_t, fire_t, slow_t, magnet_t, laser_t, shield_t, starpu_t;
+static int core_phase, lives_at_level_start, drop_dry;
 static int shield_charges, lives, attract = 1, settings_open;
 static int bright_pct = 100;
 static int score, hi_score, combo, combo_best; static float combo_t;
 static int bank_points, unlock_mask, skin_id, unlocked_level = 1, sel_level = 1;
-static int level_best[11], run_banked, level;
+static int level_best[14], run_banked, level;
 static float shake_t, flash_t, banner_t, osd_until, intro_t;
 static char banner[40], osd_text[32];
 static char initials[4] = "AAA";
@@ -545,11 +552,12 @@ static float laser_cd, catch_t; static int catching;
 static float shock_r = -1; static int shock_cr, shock_cg, shock_cb;
 static int bricks_broken_run;
 
-static const char *LEVEL_NAMES[11] = { "", "RUBY RING", "SAPPHIRE DEEP", "EMERALD SPIRAL",
+static const char *LEVEL_NAMES[14] = { "", "RUBY RING", "SAPPHIRE DEEP", "EMERALD SPIRAL",
     "AMETHYST FORT", "GOLDEN VAULT", "OBSIDIAN CORE", "CRIMSON CHECKER",
-    "AZURE SPOKES", "JADE LABYRINTH", "THE CROWN JEWEL" };
+    "AZURE SPOKES", "JADE LABYRINTH", "THE CROWN JEWEL", "PRISM REVENGE",
+    "VOID CATHEDRAL", "INFINITE ORC" };
 // gemstone themes: nebula rgb, brick base rgb, accent rgb
-static const int THEME[11][9] = {
+static const int THEME[14][9] = {
  {0,0,0, 0,0,0, 0,0,0},
  {46,10,22, 214,36,64, 255,120,140},   // ruby
  {10,22,58, 36,96,230, 120,200,255},   // sapphire
@@ -561,10 +569,13 @@ static const int THEME[11][9] = {
  {8,40,56, 32,180,220, 160,240,255},   // azure
  {10,48,40, 40,210,160, 190,255,225},  // jade
  {44,30,64, 255,200,80, 255,240,200},  // crown
+ {20,50,60, 80,255,220, 200,255,245},  // prism
+ {12,8,28, 130,90,255, 230,200,255},   // void
+ {54,24,8, 255,120,40, 255,220,150},   // infinite orc
 };
 static int th_nr, th_ng, th_nb, th_br, th_bg, th_bb, th_ar, th_ag, th_ab;
 static void theme_set(int lv) {
-    const int *t = THEME[lv < 1 ? 1 : lv > 10 ? 10 : lv];
+    const int *t = THEME[lv < 1 ? 1 : lv > 13 ? 13 : lv];
     th_nr=t[0]; th_ng=t[1]; th_nb=t[2]; th_br=t[3]; th_bg=t[4]; th_bb=t[5];
     th_ar=t[6]; th_ag=t[7]; th_ab=t[8];
 }
@@ -582,16 +593,14 @@ static void osd(const char *s, float t) { snprintf(osd_text, sizeof(osd_text), "
 static uint16_t *scene_fb; // bg + bricks + core (rebaked dirty on change)
 // ordered dither + filmic grade -> RGB565 (kills banding)
 static const int bayer[4][4] = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+static uint8_t grade_lut[640]; static int grade_ready;
+static void grade_init(void){ if(grade_ready) return; grade_ready=1;
+  for(int i=0;i<640;i++){ float v=i*1.0f; float o=v<=0?0:255.0f*v/(v+165.0f)*1.55f; grade_lut[i]=o>255?255:(uint8_t)o; } }
 static inline uint16_t grade_px(float r, float g, float b, int x, int y) {
-    float d = (bayer[y & 3][x & 3] - 7.5f) * 0.55f;
-    // filmic soft shoulder, rational approx of 255*(1-exp(-v/210)) (no expf)
-    r = r < 0 ? 0 : 255.0f * r / (r + 165.0f) * 1.55f;
-    g = g < 0 ? 0 : 255.0f * g / (g + 165.0f) * 1.55f;
-    b = b < 0 ? 0 : 255.0f * b / (b + 165.0f) * 1.55f;
-    if (r > 255) r = 255;
-    if (g > 255) g = 255;
-    if (b > 255) b = 255;
-    return C((int)(r + d), (int)(g + d), (int)(b + d));
+    if(!grade_ready) grade_init();
+    int d = (int)((bayer[y & 3][x & 3] - 7.5f) * 0.55f);
+    int ri=r<0?0:r>639?639:(int)r, gi=g<0?0:g>639?639:(int)g, bi=b<0?0:b>639?639:(int)b;
+    return C(grade_lut[ri]+d, grade_lut[gi]+d, grade_lut[bi]+d);
 }
 // light from upper-left, consistent everywhere
 #define LX (-0.55f)
@@ -673,7 +682,7 @@ static void bg_prerender(void) {
 }
 typedef struct { float ang, rad, tw; } star_t;
 static star_t stars[70];
-static void stars_init(void) {
+static void stars_init(void) { trig_init(); grade_init();
     for (int i = 0; i < 70; i++) {
         stars[i].ang = rndf() * TAU_F;
         stars[i].rad = 24 + sqrtf(rndf()) * 148;
@@ -930,6 +939,9 @@ static void level_build(int lv) {
             case 7: on = ((seg + ring) & 1) == 0 || ring == 4; hp = ring < 2 ? 2 : 1; kind = seg % 13 == 0 ? 3 : 0; break;
             case 8: on = (seg % 3 != 0) || ring == 0; hp = ring == 0 ? 3 : 2; kind = ring == 0 ? 1 : 0; break;
             case 9: on = ((seg * 7 + ring * 5) % 11) < 8; hp = 2; kind = (seg + ring) % 10 == 0 ? 3 : (seg % 9 == 0 ? 2 : 0); break;
+            case 11: on = ((seg*3+ring*7)%13)<10; hp=ring<2?3:2; kind=seg%9==0?3:(ring==4?1:0); break;
+            case 12: on = (seg%4!=0)||ring==2; hp=3; kind=(seg+ring)%8==0?2:(seg%11==0?3:0); break;
+            case 13: on = 1; hp=ring<3?3:2; kind=ring==0?1:(seg%6==0?3:0); break;
             default: on = 1; hp = ring < 2 ? 3 : 2; kind = ring == 0 ? 1 : (seg % 7 == 0 ? 3 : 0); break;
             }
             if (!on) continue;
@@ -938,7 +950,7 @@ static void level_build(int lv) {
             bricks[ring][seg].hp = bricks[ring][seg].maxhp = kind == 2 ? 99 : hp;
             if (kind != 2) bricks_left++;
         }
-    core_alive = 1; core_max = core_hp = 4 + lv * 2;
+    core_alive = 1; core_phase = 0; core_max = core_hp = 4 + lv * 2;
     bg_prerender();
     ball_sprite_bake();
     bake_all();
@@ -974,19 +986,22 @@ static void float_text(float x, float y, const char *txt, int r, int g, int b) {
     f->r=r; f->g=g; f->b=b;
 }
 static const char *pu_label(int t) {
-    static const char *L[PU_COUNT] = {"WIDE","MULTIBALL","LASER","FIREBALL","SLOW","SHIELD","+LIFE","MAGNET"};
+    static const char *L[PU_COUNT] = {"WIDE","MULTIBALL","LASER","FIREBALL","SLOW","SHIELD","+LIFE","MAGNET","NOVA","STAR x2"};
     return L[t];
 }
 static void drop_powerup(float ang, float rad) {
     for (int i = 0; i < MAX_PU; i++) if (!powerups[i].alive) {
         powerups[i].alive = 1;
-        powerups[i].type = (int)(rndf() * PU_COUNT) % PU_COUNT;
+        static const int wt[PU_COUNT]={16,12,11,10,9,11,4,10,5,6}; int roll=(int)(rndf()*94), tt=0;
+        while(tt<PU_COUNT-1 && roll>=wt[tt]){ roll-=wt[tt]; tt++; }
+        if(tt==PU_LIFE && lives>=5) tt=PU_STAR;
+        powerups[i].type = tt; drop_dry = 0;
         powerups[i].ang = ang; powerups[i].rad = rad; powerups[i].vr = 34;
         return;
     }
 }
 static void add_score(int pts, float x, float y) {
-    int mult = 1 + combo / 8; if (mult > 8) mult = 8;
+    int mult = 1 + combo / 8; if (mult > 8) mult = 8; if (starpu_t > 0) mult *= 2;
     score += pts * mult;
     char buf[16]; snprintf(buf, sizeof(buf), "+%d", pts * mult);
     float_text(x, y, buf, 255, 236, 170);
@@ -996,7 +1011,7 @@ static void bank_run(void) {
     run_banked = 1;
     bank_points += score;
     if (score > hi_score) { hi_score = score; }
-    if (level >= 1 && level <= 10 && score > level_best[level]) level_best[level] = score;
+    if (level >= 1 && level <= 13 && score > level_best[level]) level_best[level] = score;
     save_meta();
     printf("BANK +%d total=%d hi=%d\n", score, bank_points, hi_score);
 }
@@ -1011,14 +1026,14 @@ static void break_brick(int ring, int seg, int chained) {
     float cr, cg, cb; brick_base_color(ring, br->kind, &cr, &cg, &cb);
     int was_explosive = br->kind == 3;
     br->alive = 0; bricks_left--; bricks_broken_run++;
-    combo++; combo_t = 3.0f; if (combo > combo_best) combo_best = combo;
+    combo++; combo_t = 3.0f; if (combo > combo_best) combo_best = combo; aud_tick_hz = 1500 + (combo>24?24:combo)*55;
     add_score(50 + ring * 25 + level * 5, x, y);
     explode(x, y, 16, (int)cr, (int)cg, (int)cb, 120);
     spawn_shards(x, y, ang, (int)cr, (int)cg, (int)cb);
     bake_brick_dirty(ring, seg);
     ev_tick++; // brick crack arpeggio via tick pitch handled in audio by combo
     haptic(14, 45);
-    if (!chained && rndf() < 0.14f) drop_powerup(ang, rad);
+    if (!chained) { drop_dry++; float pc=0.13f+drop_dry*0.012f; if(pc>0.38f)pc=0.38f; if(rndf()<pc) drop_powerup(ang, rad); }
     if (was_explosive) {
         ev_boom++; shake_t = fmaxf(shake_t, 0.35f); flash_t = fmaxf(flash_t, 0.25f);
         shock_r = 6; shock_cr = 255; shock_cg = 150; shock_cb = 60;
@@ -1063,7 +1078,7 @@ static void reset_run(void) {
     score = 0; combo = 0; combo_best = 0; combo_t = 0;
     lives = 3 + (has_unlock(UN_LIFE) ? 1 : 0);
     run_banked = 0; bricks_broken_run = 0;
-    wide_t = fire_t = slow_t = magnet_t = laser_t = shield_t = 0;
+    wide_t = fire_t = slow_t = magnet_t = laser_t = shield_t = starpu_t = 0; drop_dry = 0;
     shield_charges = has_unlock(UN_SHIELD) ? 1 : 0;
     paddle_half = has_unlock(UN_WIDE) ? 0.40f : 0.30f;
     memset(parts, 0, sizeof(parts)); memset(shards, 0, sizeof(shards));
@@ -1075,7 +1090,7 @@ static void start_level(int lv) {
     level_build(lv);
     memset(parts,0,sizeof(parts)); memset(shards,0,sizeof(shards)); memset(ftxt,0,sizeof(ftxt)); memset(powerups,0,sizeof(powerups)); memset(lasers,0,sizeof(lasers));
     reset_balls_stuck();
-    wide_t = fire_t = slow_t = magnet_t = laser_t = 0;
+    wide_t = fire_t = slow_t = magnet_t = laser_t = starpu_t = 0; lives_at_level_start = lives;
     paddle_half = has_unlock(UN_WIDE) ? 0.40f : 0.30f;
     state = ST_INTRO; state_t = 0; intro_t = 2.4f;
     aud_intensity = 1;
@@ -1083,19 +1098,21 @@ static void start_level(int lv) {
 }
 static void level_clear(void) {
     int bonus = 1000 * level;
+    int perfect = lives >= lives_at_level_start;
+    if (perfect) { bonus += 500 * level; show_banner("PERFECT CLEAR!"); }
     score += bonus;
     ev_nova++; flash_t = 0.6f; shock_r = 10;
     shock_cr = th_ar; shock_cg = th_ag; shock_cb = th_ab;
     explode(CX, CY, 90, th_ar, th_ag, th_ab, 240);
     haptic(47, 0);
     printf("LEVEL CLEAR %d bonus=%d score=%d\n", level, bonus, score);
-    if (level >= unlocked_level && unlocked_level < 10) unlocked_level = level + 1;
+    if (level >= unlocked_level && unlocked_level < 13) unlocked_level = level + 1;
     if (score > level_best[level]) level_best[level] = score;
     save_meta();
-    if (level >= 10) {
+    if (level >= 13) {
         bank_run();
         state = ST_OVER; state_t = 0; aud_intensity = 3;
-        show_banner("CROWN JEWEL TAKEN!");
+        show_banner("INFINITE ORC DOWN!");
     } else {
         show_banner("LEVEL CLEAR!");
         start_level(level + 1);
@@ -1144,6 +1161,14 @@ static void apply_powerup(int type) {
     case PU_SHIELD: shield_charges = shield_charges < 2 ? shield_charges + 1 : 2; break;
     case PU_LIFE: lives = lives < 6 ? lives + 1 : 6; break;
     case PU_MAGNET: magnet_t = 16; break;
+    case PU_STAR: starpu_t = 12; break;
+    case PU_NOVA: {
+        ev_nova++; shake_t=fmaxf(shake_t,0.4f); flash_t=fmaxf(flash_t,0.35f);
+        shock_r=8; shock_cr=255; shock_cg=240; shock_cb=160;
+        for(int ring=0;ring<ring_count;ring++){ int any=0;
+          for(int seg=0;seg<ring_segs[ring];seg++) if(bricks[ring][seg].alive&&bricks[ring][seg].kind!=2) any=1;
+          if(any){ for(int seg=0;seg<ring_segs[ring];seg++) if(bricks[ring][seg].alive&&bricks[ring][seg].kind!=2) damage_brick(ring,seg,3); break; } }
+        break; }
     }
 }
 
@@ -1179,6 +1204,10 @@ static void fire_lasers(void) {
 static void reflect(ball_t *b, float nx, float ny) {
     float dot = b->vx * nx + b->vy * ny;
     b->vx -= 2 * dot * nx; b->vy -= 2 * dot * ny;
+    // anti-stall: never leave ball in near-tangential orbit
+    float dx=b->x-CX, dy=b->y-CY, d=sqrtf(dx*dx+dy*dy);
+    if (d > 30) { float rx=dx/d, ry=dy/d; float rad=b->vx*rx+b->vy*ry; float want0=ball_speed_now(b);
+      if (fabsf(rad) < want0*0.20f) { float sgn=rad>=0?1:-1; b->vx += rx*(sgn*want0*0.20f-rad); b->vy += ry*(sgn*want0*0.20f-rad); } }
     float s = sqrtf(b->vx * b->vx + b->vy * b->vy);
     float want = ball_speed_now(b);
     if (s > 0.01f) { b->vx *= want / s; b->vy *= want / s; }
@@ -1199,7 +1228,20 @@ static void ball_step(ball_t *b, float dt) {
             float nx = dx / (d + 0.01f), ny = dy / (d + 0.01f);
             b->x = CX + nx * (25 + BALL_R + 0.5f); b->y = CY + ny * (25 + BALL_R + 0.5f);
             if (bricks_left <= 0) {
+                aud_intensity = 2;
+                float shield_ang = ang_wrap(ang - game_t * (0.7f + core_phase * 0.45f));
+                int shielded = core_phase > 0 && (fabsf(shield_ang) < 0.85f || fabsf(fabsf(shield_ang)-PI_F) < 0.85f);
+                if (shielded && fire_t <= 0) {
+                    ev_tick++; float_text(b->x, b->y - 12, "CORE SHIELD", 160, 230, 255);
+                    reflect(b, nx, ny); continue;
+                }
                 core_hp -= fire_t > 0 ? 2 : 1;
+                int new_phase = core_hp * 3 <= core_max ? 2 : core_hp * 3 <= core_max * 2 ? 1 : 0;
+                if (new_phase > core_phase && core_hp > 0) {
+                    core_phase = new_phase; ev_nova++; shake_t=fmaxf(shake_t,0.35f);
+                    show_banner(core_phase==1?"CORE SHIELD UP!":"CORE ENRAGED!");
+                    drop_powerup(ang, 60); haptic(47,0);
+                }
                 combo++; combo_t = 3; add_score(150, b->x, b->y);
                 explode(b->x, b->y, 22, th_ar, th_ag, th_ab, 160);
                 shake_t = fmaxf(shake_t, 0.22f); ev_boom++; haptic(47, 60);
@@ -1311,6 +1353,7 @@ static void game_update(float dt) {
     if (magnet_t > 0) magnet_t -= dt;
     if (laser_t > 0) laser_t -= dt;
     if (shield_t > 0) shield_t -= dt;
+    if (starpu_t > 0) starpu_t -= dt;
     if (laser_cd > 0) laser_cd -= dt;
     if (catch_t > 0) catch_t -= dt;
     if (shock_r >= 0) { shock_r += dt * 340; if (shock_r > 210) shock_r = -1; }
@@ -1385,7 +1428,7 @@ static void game_update(float dt) {
     for (int i = 0; i < MAX_PART; i++) if (parts[i].alive) {
         part_t *p = &parts[i];
         p->life -= dt; if (p->life <= 0) { p->alive = 0; continue; }
-        float dr = expf(-p->drag * dt);
+        float dr = 1.0f - p->drag * dt; if(dr<0)dr=0;
         p->vx *= dr; p->vy *= dr;
         p->x += p->vx * dt; p->y += p->vy * dt;
     }
@@ -1436,11 +1479,11 @@ static void draw_paddle(float t) {
     for (int i = 0; i <= steps; i++) {
         float da = -half + 2 * half * i / steps;
         float ang = paddle_ang + da;
-        float ca = cosf(ang), sa = sinf(ang);
+        float ca = fast_cos(ang), sa = fast_sin(ang);
         float u = da / half;
         float cap = clampf((half + 0.02f - fabsf(da)) / 0.04f, 0, 1);
-        float sheen = powf(clampf(0.5f + 0.5f * (ca * LX + sa * LY), 0, 1), 2.4f);
-        float brush = 0.82f + 0.18f * sinf(da * RIM_R * 2.2f);
+        float sh0 = clampf(0.5f + 0.5f * (ca * LX + sa * LY), 0, 1); float sheen = sh0*sh0*(0.6f+0.4f*sh0);
+        float brush = 0.82f + 0.18f * fast_sin(da * RIM_R * 2.2f);
         for (int j = 0; j <= 17; j++) {
             float v = j / 17.0f;
             float rad = r0 + (r1 - r0) * v;
@@ -1448,7 +1491,7 @@ static void draw_paddle(float t) {
             if ((unsigned)x >= W || (unsigned)y >= H) continue;
             float edge = clampf(fminf(v, 1 - v) / 0.16f, 0, 1);
             float cov = cap * (0.25f + 0.75f * edge);
-            float crown = sinf(v * PI_F);
+            float crown = fast_sin(v * PI_F);
             float mul = (0.42f + 1.05f * crown) * brush * (0.62f + 0.85f * sheen);
             float r = sr * mul, g = sg * mul, b = sb * mul;
             if (skin_id == 0) {
@@ -1481,7 +1524,8 @@ static void draw_paddle(float t) {
 static void pu_color(int type, int *r, int *g, int *b) {
     static const int C_[PU_COUNT][3] = {
         {90,220,255},{255,220,90},{255,80,80},{255,140,40},
-        {140,160,255},{90,255,170},{255,120,200},{200,140,255} };
+        {140,160,255},{90,255,170},{255,120,200},{200,140,255},
+        {255,240,160},{255,255,120} };
     *r=C_[type][0]; *g=C_[type][1]; *b=C_[type][2];
 }
 static void render_scene(float t) {
@@ -1489,8 +1533,8 @@ static void render_scene(float t) {
     // twinkling parallax stars over bake
     for (int i = 0; i < (qlevel == 0 ? 70 : 24); i++) {
         float a = stars[i].ang + t * 0.004f;
-        int x = (int)(CX + stars[i].rad * cosf(a)), y = (int)(CY + stars[i].rad * sinf(a));
-        int br = (int)(26 + 40 * (0.5f + 0.5f * sinf(t * 2.2f + stars[i].tw)));
+        int x = (int)(CX + stars[i].rad * fast_cos(a)), y = (int)(CY + stars[i].rad * fast_sin(a));
+        int br = (int)(26 + 40 * (0.5f + 0.5f * fast_sin(t * 2.2f + stars[i].tw)));
         add_px(x, y, br, br, br + 16);
     }
     // core glow pulse (dynamic over bake)
@@ -1498,6 +1542,11 @@ static void render_scene(float t) {
         float pulse = 0.55f + 0.25f * sinf(t * 3.2f);
         if (bricks_left <= 0) pulse = 0.9f + 0.4f * sinf(t * 7);
         if (qlevel == 0) glow_blit(CX, CY, 1.35f, th_br, th_bg, th_bb, pulse * 0.55f);
+    }
+    if (core_alive && bricks_left <= 0 && core_phase > 0) {
+        float sa = game_t * (0.7f + core_phase * 0.45f);
+        arc_glow(CX, CY, 39, sa-0.85f, sa+0.85f, 120, 220, 255, 0.95f);
+        arc_glow(CX, CY, 39, sa+PI_F-0.85f, sa+PI_F+0.85f, 120, 220, 255, 0.95f);
     }
     // shield rim
     if (shield_charges > 0 || shield_t > 0) {
@@ -1622,7 +1671,15 @@ static void draw_hud(float t) {
     if (slow_t > 0) strcat(buf, "SLOW ");
     if (magnet_t > 0) strcat(buf, "MAGNET ");
     if (shield_charges > 0) { char s2[24]; snprintf(s2, sizeof(s2), "SHIELDx%d", shield_charges); strcat(buf, s2); }
+    if (starpu_t > 0) strcat(buf, "STARx2 ");
     if (buf[0]) draw_text_c(180, 326, buf, 1, 150, 255, 200);
+    { float timers[6]={wide_t,laser_t,fire_t,slow_t,magnet_t,starpu_t}; float full[6]={16,14,12,10,16,12};
+      int tc[6][3]={{90,220,255},{255,80,80},{255,140,40},{140,160,255},{200,140,255},{255,255,120}};
+      int bx=132; for(int i=0;i<6;i++) if(timers[i]>0){ rect(bx,336,22,4,C(35,45,65));
+        rect(bx,336,(int)(22*clampf(timers[i]/full[i],0,1)),4,C(tc[i][0],tc[i][1],tc[i][2])); bx+=26; } }
+    if (core_alive && bricks_left <= 0) { char cb[24]; snprintf(cb,sizeof(cb),"CORE %d/%d",core_hp,core_max);
+      draw_text_c(180,82,cb,1,255,190,140);
+      rect(140,92,80,4,C(60,35,35)); rect(140,92,80*core_hp/core_max,4,C(255,150,80)); }
     if (banner_t > 0) {
         float f = clampf(banner_t, 0, 1);
         draw_text_c(181, 97, banner, 3, 0, 0, 0);
@@ -1695,7 +1752,7 @@ static void render_ui(float t) {
         draw_text_c(182, 42, "RINGBREAK", 4, 10, 16, 34);
         draw_text_c(181, 41, "RINGBREAK", 4, th_br / 2, th_bg / 2, th_bb / 2);
         draw_text_c(180, 40, "RINGBREAK", 4, 245, 250, 255);
-        snprintf(buf, sizeof(buf), "LEVEL %d/10  BANK %d  UNLOCKS %d/%d",
+        snprintf(buf, sizeof(buf), "LEVEL %d/13  BANK %d  UNLOCKS %d/%d",
                  unlocked_level, bank_points, unlocks_owned(), UN_COUNT);
         draw_text_c(180, 82, buf, 1, 255, 224, 150);
         int nc = next_unlock_cost();
@@ -1719,7 +1776,8 @@ static void render_ui(float t) {
         draw_text_c(180, 248, "KNOB - PADDLE 360", 2, 220, 240, 255);
         draw_text_c(180, 268, "TAP LAUNCH / LASER", 2, 160, 230, 255);
         draw_text_c(180, 288, "HOLD - MAGNET CATCH", 2, 255, 200, 120);
-        draw_text_c(180, 308, "BREAK RINGS + CORE", 2, 210, 180, 255);
+        { static const char *tips[4]={"NOVA CLEARS RING","STAR DOUBLES SCORE","CORE SHIELD HAS GAPS","PERFECT = BONUS"};
+          draw_text_c(180, 308, tips[((int)(t/3))&3], 2, 210, 180, 255); }
     } else if (state == ST_INTRO) {
         // level intro art card
         float f = clampf(intro_t / 0.5f, 0, 1) * clampf((2.4f - intro_t) / 0.4f, 0, 1);
@@ -2437,11 +2495,11 @@ void app_main(void) {
         render_ema += ((float)render_ms - render_ema) * 0.05f;
         // adaptive quality: shed glow/particles before shedding fps
         if (q_cooldown > 0) q_cooldown--;
-        if (render_ema > 12.5f && qlevel < 2 && q_cooldown == 0) {
+        if (render_ema > 11.0f && qlevel < 2 && q_cooldown == 0) {
             qlevel++; q_cooldown = 60; q_up_frames = 0;
             printf("QUALITY down q=%d render_ema=%.2f\n", qlevel, render_ema);
-        } else if (render_ema < 7.0f && qlevel > 0) {
-            if (++q_up_frames > 240 && q_cooldown == 0) {
+        } else if (render_ema < 6.5f && qlevel > 0) {
+            if (++q_up_frames > 180 && q_cooldown == 0) {
                 qlevel--; q_cooldown = 60; q_up_frames = 0;
                 printf("QUALITY up q=%d render_ema=%.2f\n", qlevel, render_ema);
             }
@@ -2548,6 +2606,19 @@ int main(void) {
     for (int i = 0; i < 30; i++) { t += dt; game_update(dt); }
     render_scene(t); render_ui(t);
     write_ppm("ringbreak-level.ppm");
+    // improvement tests: levels 11-13, nova/star, core phase
+    for(int lv=11;lv<=13;lv++){ level_build(lv); printf("level%d %s bricks=%d core=%d\n",lv,LEVEL_NAMES[lv],bricks_left,core_hp); if(bricks_left<=0) return 2; }
+    attract=0; level_build(11); reset_run(); state=ST_PLAY; lives=3; lives_at_level_start=3;
+    apply_powerup(PU_STAR); if(starpu_t<=0) return 3;
+    int before=bricks_left; apply_powerup(PU_NOVA); printf("nova bricks %d->%d star=%.0f\n",before,bricks_left,starpu_t);
+    if(bricks_left>=before) return 4;
+    // render new title/gameplay shots
+    attract=1; level_build(12); reset_run(); reset_balls_stuck(); state=ST_TITLE; sel_level=12;
+    for(int i=0;i<240;i++){t+=dt;game_update(dt);} flash_t=shake_t=0; render_scene(t); render_ui(t);
+    write_ppm("ringbreak-title.ppm");
+    attract=1; level_build(13); reset_run(); reset_balls_stuck(); state=ST_PLAY; score=52000; combo=20; combo_t=2.5f; starpu_t=9;
+    for(int i=0;i<360;i++){t+=dt;game_update(dt);} flash_t=shake_t=0; render_scene(t); render_ui(t);
+    write_ppm("ringbreak-gameplay.ppm");
     // physics soak: attract 60s sim, count lost/reset, ensure no NaN/stuck
     attract = 1; level_build(3); reset_run(); reset_balls_stuck(); lives = 99;
     state = ST_PLAY;

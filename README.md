@@ -8,45 +8,66 @@ Built by Oregon Radio Company LLC. Every game is native ESP-IDF firmware, flashe
 
 ## The Games
 
-| Slot | Game | What it is |
-|---|---|---|
-| 1 | ElfOffRoad | Pine-trail driving. Knob steers, touch brake/boost, Bluetooth audio. |
-| 2 | RINGWARDEN | Circular arena shooter. Auto-fire, tap = bomb, 10 levels, unlocks. |
-| 3 | SIGNAL HUNTER | Spectrum/waterfall hidden-transmitter hunt. Real RTL-SDR dongle support via esp-rtl-sdr. |
-| 4 | VAULTBREAKER | Safe-cracking by knob feel. 6 vaults, tumblers, guard meter. |
-| 5 | RINGBREAK | 360-degree Breakout. Jeweled brick rings, realism-baked materials. |
-| 6 | TUBEFALL | Tube flight dodging lasers and obstacles. Boost/phase, brake slow-mo. |
-| 7 | SPAGHETTI SMITH | Twirl the knob, tap to bite. Photoreal uncanny-valley face. 60fps. |
-| 8 | Grand Theft Dial | Open-world driving sim for the dial. |
+| Slot | Game | What it is | Device fps (measured 2026-12-26) |
+|---|---|---|---|
+| 1 | ElfOffRoad | Pine-trail driving, 4 biomes. Knob steers, touch brake/boost/drift, Bluetooth audio. | 60–66 title |
+| 2 | RINGWARDEN | Circular arena shooter. Auto-fire, tap = bomb, 10 levels, unlocks. | 60–62 |
+| 3 | SIGNAL HUNTER | Spectrum/waterfall hidden-transmitter hunt. Real RTL-SDR dongle support via esp-rtl-sdr. | 54–55 title |
+| 4 | VAULTBREAKER | Safe-cracking by knob feel. 8 vaults, tumblers, guard patrol. | 55–56 title |
+| 5 | RINGBREAK | 360-degree Breakout. Jeweled brick rings, realism-baked materials, 13 levels. | 59–62 title |
+| 6 | TUBEFALL | Tube flight dodging lasers and obstacles. Boost/phase, brake slow-mo. | 57–66 title |
+| 7 | SPAGHETTI SMITH | Twirl the knob, tap to bite. Photoreal uncanny-valley face. | 60 gameplay |
+| 8 | Grand Theft Dial | True 3D open-world driving in Dialami City. | 58–62 title |
+
+fps are device STATS from title attract unless noted; in-play feel is the real test. SIGNAL HUNTER and VAULTBREAKER titles are the current perf laggards.
 
 ### ElfOffRoad
-![ElfOffRoad](screenshots/knob-launcher-elf.png)
+![ElfOffRoad title](screenshots/elfoffroad-title-v2.png)
+![ElfOffRoad race](screenshots/elfoffroad-race-v2.png)
+
+10-improvement pass: 4 trails/biomes (Pine Ridge, Sunset Canyon, Snowcap Pass, Moonlit Mud) with per-trail bests; checkpoint splits vs best pace; combo scoring; Golden Cone / Shield Leaf / Magnet powerups; ghost pace cart; drift boost (hold DRF, release); weather and lighting per biome (dust, snow, rain, headlights); persistent XP/levels and cart color unlocks; accessibility steering presets; adaptive quality + clearer HUD.
 
 ### RINGWARDEN
 ![RINGWARDEN](screenshots/ringwarden-gameplay.png)
 ![RINGWARDEN boss](screenshots/ringwarden-boss.png)
 
+10-improvement pass: sniper enemy (aim telegraph, L6+); carrier enemy spawning darts (L7+); elite gold variants (3x HP, 4x score); Nova Burst gun; graze bonus; combo milestones alternating +bomb/+repair; boss enrage under 35% HP; wave modifiers SURGE/GRAVITY/BOUNTY; threat HUD (rim arrows, wave arc, CORE %); dynamic audio pitch ladder.
+
 ### SIGNAL HUNTER
 ![Signal Hunter](screenshots/signal-hunter-gameplay.png)
 ![Signal Hunter card](screenshots/signal-hunter-card.png)
 
+10-improvement pass: perf 30→54–55fps title (annular glow, solid panels, 30Hz spectrum); peak-hold trace; span edge labels; lock hints HUD; DMR + LoRa signal types; NOAA WX + GMRS bands (8 total); title band select; S/A/B/C decode card grades with scrollable intel log; hunter rank + combo + decode time bonus; squelch ducking + dongle MSPS/drop diagnostics. Real-dongle RF path is built on esp-rtl-sdr; powered-hub dongle bench test still pending.
+
 ### VAULTBREAKER
 ![Vaultbreaker](screenshots/vaultbreaker-dial.png)
+![Vault open](screenshots/vaultbreaker-open.png)
+
+10-improvement pass: 2 new vaults (Diamond Exchange, The Orc Mint — 8 total); per-vault traits (decoy clicks, laser grid, blackout dial, patrols...); guard patrol AI with calm/alert/sweep/hunting states; persistent bank + mastery stars; 1–3 star loot rating + gem bonuses; consolation banking on failure; tool upgrades/synergy (stethoscope meter, X-ray marks decoys); graduated 5-level haptics; per-vault accents/laser grid/HUD; guard heartbeat + coin-cascade jack audio.
 
 ### RINGBREAK
 ![Ringbreak](screenshots/ringbreak-gameplay.png)
 ![Ringbreak explosion](screenshots/ringbreak-explosion.png)
 
+10-improvement pass: perf to 59–62fps (trig/grade LUTs, quality shedding); levels 11–13 (Prism Revenge, Void Cathedral, Infinite Orc); core boss shield phases at 66%/33% HP; NOVA powerup; STAR x2 score powerup; weighted drops with pity ramp; anti-stall ball physics; perfect-clear bonus; effect timer HUD + core HP bar; combo pitch audio + rotating title tips.
+
 ### TUBEFALL
 ![Tubefall](screenshots/tubefall-lasergate.png)
+![Tubefall gameplay](screenshots/tubefall-gameplay.png)
+
+10-improvement pass: hunter drone obstacle that seeks your angle; combo streak multiplier to x2; sector events ORB RAIN / OVERDRIVE; engine trail + FOV speed streaks; NOVA BOMB powerup; near-miss tiers (NEAR MISS/THREADED/HAIRBREADTH); next-gap guide arrow + combo/speed HUD; title unlock progress and sector dots; combo audio ladder + low-hull heartbeat; spawn-director fairness cap.
 
 ### SPAGHETTI SMITH
 ![Spaghetti Smith](screenshots/spaghetti-gameplay.png)
 ![Spaghetti uncanny](screenshots/spaghetti-uncanny.png)
 
+10-improvement pass: twirl rhythm meter (+25% points); fever combo at 6+; EARLY!/LATE! bite judging; noodle spring physics; golden/spicy/garlic-bread meatball varieties; endless plate modifiers (SLIPPERY/HEAVY/SPICY); 3 new unlocks (Parmesan Snow, Fancy Napkin, Metronome); gaze glints follow the fork + sweat drops; combo-reactive mandolin/slurp audio; MESS/HEAT labels, rhythm bar, chef rank on title.
+
 ### Grand Theft Dial
 ![Grand Theft Dial city](screenshots/grand-theft-dial-city.png)
 ![Grand Theft Dial chase](screenshots/grand-theft-dial-chase.png)
+
+10-improvement pass: perf 44–56→58–62fps (frustum culling, adaptive draw distance, half-res minimap); speed camera pullback; traffic brake lights + turn signals; pedestrian dodge animation + rain umbrellas; cop intercept courses + 3-star roadblocks; mission time/streak bonuses; near-miss combo to x4; city detail (awnings, roof AC, crosswalks); mission edge arrow + speed-zoom minimap + garage stat bars; radio idents, engine load pitch, steering smoothing.
 
 ## Hardware notes (the hard-won kind)
 

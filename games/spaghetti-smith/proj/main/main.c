@@ -5,7 +5,7 @@
 // forkful (too fast / direction flip = slip), TAP to lift, TAP again
 // when the mouth is widest (PERFECT) — mistime and it face-slaps sauce
 // everywhere. 6 restaurant levels -> endless, bank points -> unlocks.
-// Platform reused from RINGWARDEN: QSPI LCD, knob_controls encoder
+// Platform reused from Ringfall: QSPI LCD, knob_controls encoder
 // (KC_ENC_SIGN=-1, CW=CW), CST816 touch, I2S jack synth + buzzer queue,
 // NVS "spaghetti" + shared "knob" settings, launcher escape, OTA
 // mark-valid at title, STATS, adaptive quality, deadline pacing.
@@ -409,6 +409,7 @@ static volatile int aud_vol_pct = 100;
 static volatile int buzzer_on = 1;
 static volatile int aud_intensity;   // 0 title 1 play 2 finale 3 over
 static volatile int ev_slurp, ev_chew, ev_splat, ev_ding, ev_boing, ev_tick, ev_beep, ev_gulp, ev_slip;
+static volatile int aud_combo; static volatile float aud_slurp_pitch = 1.0f; // improvement 8: combo-reactive audio
 static volatile int aud_underruns, aud_peak_milli, aud_wr_fail;
 static float mfreq[128];
 static uint32_t aud_rng = 987654321u;
@@ -473,7 +474,7 @@ static void audio_render(float *out, int n) {
     if (ev_beep != seen_beep) { seen_beep = ev_beep; s_beep_fr = (ev_beep & 1) ? 1046.0f : 698.0f;
         s_beep_env = 1.0f; s_beep_left = (int)(0.22f * AUD_SR); }
     int inten = aud_intensity;
-    float bpm8 = inten >= 2 ? 300.0f : 264.0f; // eighth notes/min (6/8 bounce)
+    float bpm8 = (inten >= 2 ? 300.0f : 264.0f) + (aud_combo > 8 ? 24.0f : aud_combo * 2.0f); // eighth notes/min (6/8 bounce)
     float sps = AUD_SR * 60.0f / bpm8;
     for (int i = 0; i < n; i++) {
         float music = 0, sfx = 0;
@@ -499,7 +500,7 @@ static void audio_render(float *out, int n) {
         if (aud_mode < 2) {
             float nz = aud_noise();
             if (s_slurp_env > 0.001f) { // noise sweep up: wet slurp
-                float k = 0.04f + 0.5f * (1.0f - s_slurp_env);
+                float k = (0.04f + 0.5f * (1.0f - s_slurp_env)) * aud_slurp_pitch;
                 s_slurp_lp += k * (nz - s_slurp_lp);
                 sfx += (nz - s_slurp_lp * 0.6f) * s_slurp_env * 0.34f;
                 s_slurp_env *= 0.99935f;
@@ -507,7 +508,7 @@ static void audio_render(float *out, int n) {
             if (s_chew_env > 0.001f) { // two soft squelches via env wobble
                 s_chew_lp += 0.12f * (nz - s_chew_lp);
                 float wob = 0.55f + 0.45f * sinf(s_chew_env * 22.0f);
-                sfx += s_chew_lp * s_chew_env * wob * 0.9f;
+                sfx += s_chew_lp * s_chew_env * wob * 0.9f + (nz - s_chew_lp) * s_chew_env * wob * 0.18f; // crunch layer
                 s_chew_env *= 0.99930f;
             }
             if (s_splat_env > 0.001f) {
@@ -521,7 +522,7 @@ static void audio_render(float *out, int n) {
                 s_slip_env *= 0.9988f;
             }
             if (s_ding_env > 0.001f) {
-                s_ding_ph += 1568.0f / AUD_SR; if (s_ding_ph >= 1) s_ding_ph -= 1;
+                s_ding_ph += (1568.0f * (1.0f + (aud_combo > 10 ? 10 : aud_combo) * 0.03f)) / AUD_SR; if (s_ding_ph >= 1) s_ding_ph -= 1;
                 sfx += (sinf(s_ding_ph * TAU_F) + 0.4f * sinf(s_ding_ph * TAU_F * 2)) * s_ding_env * 0.30f;
                 s_ding_env *= 0.99955f;
             }
@@ -612,14 +613,14 @@ static int hi_score, bank_points, unlock_mask, unlocked_level = 1;
 static int level_best[8];
 static int sel_level = 1, endless_mode, run_banked;
 enum { UN_GOLDFORK, UN_BIB, UN_BIGPLATE, UN_SLOWBITE, UN_AUTOTWIRL,
-       UN_PESTO, UN_ALFREDO, UN_COUNT };
+       UN_PESTO, UN_ALFREDO, UN_PARMESAN, UN_NAPKIN, UN_METRONOME, UN_COUNT };
 static const char *UN_NAMES[UN_COUNT] = {
     "GOLDEN FORK", "BIG BIB", "BIG PLATE +8S", "SLOW BITE",
-    "AUTO-TWIRL", "SAUCE PESTO", "SAUCE ALFREDO" };
+    "AUTO-TWIRL", "SAUCE PESTO", "SAUCE ALFREDO", "PARMESAN SNOW", "FANCY NAPKIN", "METRONOME" };
 static const char *UN_DESC[UN_COUNT] = {
     "SLIP RESIST", "MESS RESIST", "MORE TIME", "MOUTH SLOWER",
-    "TWIRL ASSIST", "TAP EQUIP", "TAP EQUIP" };
-static const int UN_COST[UN_COUNT] = { 800, 600, 1200, 1500, 2000, 1000, 1800 };
+    "TWIRL ASSIST", "TAP EQUIP", "TAP EQUIP", "+15% POINTS", "LESS MESS", "WIDER PERFECT" };
+static const int UN_COST[UN_COUNT] = { 800, 600, 1200, 1500, 2000, 1000, 1800, 900, 1100, 1600 };
 static int sauce_skin; // 0 tomato 1 pesto 2 alfredo (equipped, not saved separately: derived below)
 static int has_unlock(int u) { return (unlock_mask >> u) & 1; }
 static int unlocks_owned(void) { int n = 0; for (int i = 0; i < UN_COUNT; i++) n += has_unlock(i); return n; }
@@ -655,7 +656,8 @@ static const level_t LEVELS[7] = {
 };
 static int level = 1, plate_no = 1;
 static const level_t *LV(void) { return &LEVELS[level < 1 ? 1 : level > 6 ? 6 : level]; }
-static float lv_slip(void) { float s = LV()->slip; if (has_unlock(UN_GOLDFORK)) s += 12; if (endless_mode) s -= plate_no > 6 ? (plate_no - 6) * 1.5f : 0; return s < 16 ? 16 : s; }
+static int plate_modifier(void);
+static float lv_slip(void) { float s = LV()->slip; if (plate_modifier()==1) s -= 6; if (has_unlock(UN_GOLDFORK)) s += 12; if (endless_mode) s -= plate_no > 6 ? (plate_no - 6) * 1.5f : 0; return s < 16 ? 16 : s; }
 static float lv_mouth_spd(void) { float m = LV()->mouth_spd; if (has_unlock(UN_SLOWBITE)) m *= 0.74f; if (endless_mode && plate_no > 6) m *= 1.0f + (plate_no - 6) * 0.06f; return m; }
 static void sauce_color(int *r, int *g, int *b) {
     if (sauce_skin == 1 && has_unlock(UN_PESTO)) { *r = 74; *g = 138; *b = 52; return; }
@@ -672,6 +674,11 @@ static float slip_cd, mouth_phase, mouth_open, chew_t;
 static float uncanny;         // 0..1 visual escalation, from combo
 static float face_sauce;      // accumulated chin/lip sauce 0..1
 static int meat_active; static float meat_angle, meat_t, meat_bonus;
+static int meat_kind, meat_streak; // 0 classic 1 golden 2 spicy 3 garlic bread
+static float rhythm, strand_sway, strand_vel; // twirl rhythm + noodle spring
+static float judge_timing; static int perfect_streak;
+static int plate_modifier(void) { return endless_mode ? (plate_no % 4) : 0; }
+static const char *modifier_name(void) { return plate_modifier()==1?"SLIPPERY PLATE":plate_modifier()==2?"HEAVY PLATE":plate_modifier()==3?"SPICY PLATE":""; }
 static int last_judge;        // 0 none 1 ok 2 good 3 perfect 4 slap
 static float judge_t;
 static float count_t;
@@ -679,6 +686,7 @@ static int attract_step; static float attract_t;
 static int steam_seed;
 
 static void spawn_part(float x, float y, float vx, float vy, float life, float size, int r, int g, int b, int grav) {
+    if (qlevel >= 2 && (part_cursor & 1)) return; // perf cap at low quality
     part_t *p = &parts[part_cursor]; part_cursor = (part_cursor + 1) % MAX_PART;
     p->alive = 1; p->x = x; p->y = y; p->vx = vx; p->vy = vy;
     p->life = p->maxlife = life; p->size = size; p->r = r; p->g = g; p->b = b; p->grav = grav;
@@ -707,8 +715,10 @@ static void new_forkful(void) {
     phase = PH_TWIRL; phase_t = 0; bite_size = 0; twirl_dir = 0;
     mouth_open = 0; meat_bonus = 0;
     // meatball bonus on ~40% of forkfuls after the first
-    meat_active = (forkfuls_done >= 1 && rndf() < 0.42f) ? 1 : 0;
-    meat_angle = rndf() * TAU_F; meat_t = 0;
+    meat_active = (forkfuls_done >= 1 && rndf() < 0.48f) ? 1 : 0;
+    float mr = rndf();
+    meat_kind = mr < 0.12f ? 1 : mr < 0.32f ? 2 : mr < 0.52f ? 3 : 0;
+    meat_angle = rndf() * TAU_F; meat_t = 0; rhythm *= 0.45f;
 }
 static void start_plate(int lv) {
     level = lv < 1 ? 1 : lv > 6 ? 6 : lv;
@@ -743,7 +753,7 @@ static void game_over(const char *why) {
     printf("OVER %s score=%d bank=%d\n", why, score, bank_points);
 }
 static void plate_clear(void) {
-    int bonus = (int)plate_timer * 10;
+    int bonus = (int)plate_timer * 10; if (has_unlock(UN_NAPKIN)) { mess = mess > 25 ? mess - 25 : 0; face_sauce *= 0.4f; }
     score += bonus;
     char buf[36]; snprintf(buf, sizeof(buf), "PLATE CLEAR! +%d", bonus);
     show_banner(buf);
@@ -764,7 +774,7 @@ static void plate_clear(void) {
 
 // --- core judging (host-testable) ---
 static int judge_bite(float open01) { // 3 perfect 2 good 1 ok 0 slap
-    if (open01 >= 0.92f) return 3;
+    if (open01 >= (has_unlock(UN_METRONOME) ? 0.88f : 0.92f)) return 3;
     if (open01 >= 0.74f) return 2;
     if (open01 >= 0.52f) return 1;
     return 0;
@@ -772,37 +782,38 @@ static int judge_bite(float open01) { // 3 perfect 2 good 1 ok 0 slap
 static int bite_points(float bite, int judge, int combo_now) {
     float mult = judge == 3 ? 2.0f : judge == 2 ? 1.4f : 1.0f;
     float cm = 1.0f + combo_now * 0.12f; if (cm > 3.0f) cm = 3.0f;
-    int pts = (int)(100.0f * bite * mult * cm);
+    float fever = combo >= 6 ? 1.25f : 1.0f;
+    int pts = (int)(100.0f * bite * mult * cm * (1.0f + rhythm * 0.25f) * fever * (has_unlock(UN_PARMESAN) ? 1.15f : 1.0f));
     return (pts + 5) / 10 * 10;
 }
 static void do_slip(float amt) {
     if (slip_cd > 0) return;
-    slip_cd = 0.35f;
+    slip_cd = 0.35f; rhythm = 0;
     bite_size -= amt; if (bite_size < 0) bite_size = 0;
     int sr, sg, sb; sauce_color(&sr, &sg, &sb);
     burst(214, 284, 16, sr, sg, sb, 90, 1);
     burst(214, 284, 8, LV()->noodle[0], LV()->noodle[1], LV()->noodle[2], 70, 1);
     ev_slip++; buzz(220, 50);
     float_text(214, 238, "SLIP!", 2, 255, 170, 90);
-    mess += has_unlock(UN_BIB) ? 0.8f : 1.5f;
+    mess += (has_unlock(UN_BIB) ? 0.8f : 1.5f) * (has_unlock(UN_NAPKIN) ? 0.65f : 1.0f);
 }
 static void enter_bite(void) {
     phase = PH_BITE; phase_t = 0; mouth_phase = 0;
-    ev_slurp++;
+    aud_slurp_pitch = 0.85f + bite_size * 0.45f + (combo > 6 ? 0.12f : 0); ev_slurp++;
     printf("BITE bite=%.2f combo=%d\n", bite_size, combo);
 }
 static void resolve_bite(int judge) {
-    last_judge = judge == 0 ? 4 : judge; judge_t = 1.2f;
+    last_judge = judge == 0 ? 4 : judge; judge_t = 1.2f; judge_timing = mouth_open - 0.96f; aud_combo = combo;
     if (judge == 0) { // face-slap
         phase = PH_SLAP; phase_t = 0;
-        combo = 0; uncanny = 0;
+        combo = 0; uncanny = 0; perfect_streak = 0; rhythm = 0; aud_combo = 0;
         int sr, sg, sb; sauce_color(&sr, &sg, &sb);
         burst(180, 154, 42, sr, sg, sb, 150, 1);
         burst(180, 154, 18, LV()->noodle[0], LV()->noodle[1], LV()->noodle[2], 120, 1);
         for (int i = 0; i < 7; i++)
             add_splat(90 + rndf() * 180, 40 + rndf() * 200, 7 + rndf() * 15);
         add_splat(180, 152, 28); add_splat(146, 126, 14); add_splat(216, 132, 12);
-        mess += has_unlock(UN_BIB) ? 11 : 22;
+        mess += (has_unlock(UN_BIB) ? 11 : 22) * (has_unlock(UN_NAPKIN) ? 0.65f : 1.0f);
         face_sauce = clampf(face_sauce + 0.45f, 0, 1);
         if (LV()->heat) heat_meter = clampf(heat_meter + 0.34f, 0, 1);
         ev_splat++; shake_t = 0.35f; flash_t = 0.12f;
@@ -813,11 +824,11 @@ static void resolve_bite(int judge) {
     }
     int pts = bite_points(bite_size, judge, combo) + (int)meat_bonus;
     score += pts;
-    combo++; if (combo > combo_best) combo_best = combo;
+    combo++; aud_combo = combo; perfect_streak = judge == 3 ? perfect_streak + 1 : 0; if (combo > combo_best) combo_best = combo;
     uncanny = clampf(combo / 11.0f, 0, 1);
     face_sauce = clampf(face_sauce + 0.10f, 0, 1);
     if (LV()->heat && judge == 3) heat_meter = clampf(heat_meter - 0.30f, 0, 1);
-    const char *word = judge == 3 ? "PERFECT!" : judge == 2 ? "GOOD!" : "OK!";
+    const char *word = judge == 3 ? (perfect_streak >= 3 ? "FEVER PERFECT!" : "PERFECT!") : judge_timing < -0.08f ? "EARLY!" : judge_timing > 0.03f ? "LATE!" : judge == 2 ? "GOOD!" : "OK!";
     char buf[24]; snprintf(buf, sizeof(buf), "%s +%d", word, pts);
     float_text(180, 226, buf, judge == 3 ? 3 : 2,
                judge == 3 ? 255 : 220, judge == 3 ? 224 : 240, judge == 3 ? 90 : 170);
@@ -842,11 +853,14 @@ static void play_tap(void) {
         if (meat_active) {
             float d = fabsf(ang_diff(fork_angle, meat_angle));
             if (d < 0.38f) { // caught the meatball
-                meat_active = 0; meat_bonus = 150;
+                meat_active = 0; meat_streak++;
+                meat_bonus = meat_kind == 1 ? 300 : meat_kind == 2 ? 200 : meat_kind == 3 ? 0 : 150;
+                if (meat_kind == 3) { plate_timer += 4; if (plate_timer > plate_time_max) plate_time_max = plate_timer; }
+                if (meat_kind == 2) heat_meter = clampf(heat_meter + 0.18f, 0, 1);
                 score += 0; // paid with the bite
                 ev_boing++; buzz_seq((const int[]){523, 784, 1046}, (const int[]){60, 60, 120}, 3);
                 burst(180 + 82 * cosf(meat_angle), 300 + 42 * sinf(meat_angle), 18, 255, 190, 90, 100, 1);
-                float_text(180, 226, "MEATBALL +150", 2, 255, 205, 110);
+                float_text(180, 226, meat_kind==1?"GOLDEN +300":meat_kind==2?"SPICY +200":meat_kind==3?"GARLIC +4S":"MEATBALL +150", 2, 255, 205, 110);
                 bite_size = clampf(bite_size + 0.18f, 0, 1);
                 printf("MEATBALL caught d=%.2f\n", d);
                 return;
@@ -861,7 +875,7 @@ static void play_tap(void) {
 // detents during twirl (shared)
 static void play_detents(int detents, float dt) {
     if (detents == 0) return;
-    fork_angle = ang_wrap(fork_angle + detents * (TAU_F / 30.0f));
+    fork_angle = ang_wrap(fork_angle + detents * (TAU_F / 30.0f)); strand_vel += detents * 2.4f;
     if (state != ST_PLAY || phase != PH_TWIRL) return;
     float rate = fabsf((float)detents) / (dt > 0.001f ? dt : 0.016f);
     // time-constant EMA: bursty per-frame detents average to true det/s
@@ -873,12 +887,14 @@ static void play_detents(int detents, float dt) {
         twirl_dir = dir;
         return;
     }
-    float gain = fabsf((float)detents) * 0.034f * LV()->twirl_rate;
+    float gain = fabsf((float)detents) * 0.034f * LV()->twirl_rate * (plate_modifier()==2 ? 0.78f : 1.0f);
     // sweet spot: full gain 6..slip det/s, weak below, slip above
     if (twirl_rate_ema > lv_slip()) {
         do_slip(0.10f + (twirl_rate_ema - lv_slip()) * 0.003f);
         gain = 0;
     } else if (twirl_rate_ema < 5.0f) gain *= 0.55f;
+    if (twirl_rate_ema >= 6.0f && twirl_rate_ema <= lv_slip()) rhythm = clampf(rhythm + fabsf((float)detents) * 0.035f, 0, 1);
+    else rhythm = clampf(rhythm - dt * 0.7f, 0, 1);
     bite_size = clampf(bite_size + gain, 0, 1);
     if (bite_size >= 1.0f) enter_bite();
 }
@@ -891,6 +907,9 @@ static void game_update(float dt) {
     if (judge_t > 0) judge_t -= dt;
     if (slip_cd > 0) slip_cd -= dt;
     twirl_rate_ema *= expf(-dt * 3.2f);
+    strand_vel += (-strand_sway * 42.0f - strand_vel * 5.5f) * dt;
+    strand_sway = clampf(strand_sway + strand_vel * dt, -18, 18);
+    if (phase != PH_TWIRL) rhythm = clampf(rhythm - dt * 0.25f, 0, 1);
     // particles
     for (int i = 0; i < MAX_PART; i++) if (parts[i].alive) {
         part_t *p = &parts[i];
@@ -938,7 +957,7 @@ static void game_update(float dt) {
     phase_t += dt;
     plate_timer -= dt;
     if (plate_timer <= 0) { plate_timer = 0; game_over("TIME UP!"); return; }
-    if (meat_active) { meat_t += dt; meat_angle = ang_wrap(meat_angle + dt * 0.55f); }
+    if (meat_active) { meat_t += dt; meat_angle = ang_wrap(meat_angle + dt * (0.45f + level * 0.05f + meat_streak * 0.03f) * (meat_kind==1 ? 1.35f : 1.0f)); }
     switch (phase) {
         case PH_TWIRL:
             if (has_unlock(UN_AUTOTWIRL) && bite_size > 0.02f && bite_size < 1.0f) {
@@ -1551,6 +1570,7 @@ static void draw_plate(float t) {
         }
     }
 }
+static float fork_hx, fork_hy;
 static void draw_face(float t) {
     int frame;
     if (phase == PH_SLAP) frame = 13;
@@ -1620,6 +1640,13 @@ static void draw_face(float t) {
         ellipse_disc(fx - 26, my - 2, 7 * face_sauce + 2, 4, C(sr, sg, sb));
         ellipse_disc(fx + 28, my + 2, 6 * face_sauce + 2, 3.6f, C(sr, sg, sb));
     }
+    // gaze follows fork + heat sweat (uncanny life)
+    { float gx = clampf((fork_hx - 180) * 0.018f, -3, 3);
+      for (int s=-1;s<=1;s+=2) { float ex=fx+s*(24.5f+uncanny*5.4f), ey=fy+79.3f+(s>0?uncanny*2.2f:0);
+        add_px((int)(ex+gx),(int)(ey-3),90,90,80); add_px((int)(ex+gx+1),(int)(ey-3),70,70,60); }
+      if (heat_meter > 0.25f || mess > 55) for (int i=0;i<3;i++) {
+        float sx=fx-44+i*42, sy=fy+48+fmodf(t*22+i*17,34);
+        disc(sx,sy,2.2f,C(190,220,235)); add_px((int)sx-1,(int)sy-1,80,80,70); } }
     // blink overlay (slightly wrong: desync + occasional double)
     float bt = fmodf(t, 3.7f);
     for (int s = -1; s <= 1; s += 2) {
@@ -1640,7 +1667,6 @@ static void draw_face(float t) {
     }
 }
 // fork + hand + wound noodles; returns fork head pos via globals
-static float fork_hx, fork_hy;
 static void draw_fork(float t) {
     float tx, ty, hx, hy; // fork head, hand
     float lift = 0;
@@ -1664,8 +1690,8 @@ static void draw_fork(float t) {
                 float f = nstr > 1 ? i / (float)(nstr - 1) : 0.5f;
                 float sx0 = 148 + f * 74, sy0 = 292 + sinf(i * 2.1f) * 6;
                 float ex = ballx - 8 + f * 18, ey = bally + 8;
-                float cxp = (sx0 + ex) / 2 + sinf(t * 2.2f + i * 1.7f) * 7 - 6;
-                float cyp = (sy0 + ey) / 2 + 30 + i * 3; // sagging loops
+                float cxp = (sx0 + ex) / 2 + sinf(t * 2.2f + i * 1.7f) * 7 - 6 + strand_sway * (0.4f + f * 0.6f);
+                float cyp = (sy0 + ey) / 2 + 24 + bite_size * 14 + i * 3; // sag grows with bite
                 if (uncanny > 0.62f && i == 1) { cxp = 180; cyp = 202; } // through chin
                 int shade = (i % 3) * 18;
                 if (qlevel == 0) bezier_strand(sx0, sy0, cxp + 1.6f, cyp + 1.6f, ex, ey,
@@ -1777,11 +1803,12 @@ static void draw_meatball_bonus(float t) {
     // fork angle marker on same ellipse
     float fx = 180 + 82 * cosf(fork_angle), fy = 300 + 42 * sinf(fork_angle);
     ring_glow(fx, fy, 8, 2.5f, aligned ? 120 : 255, aligned ? 255 : 220, 90, 0.95f);
-    disc(mx, my, 13, C(112, 62, 40));
+    if (meat_kind==3) { ellipse_disc(mx,my,16,10,C(226,178,104)); thick_line(mx-12,my-3,mx+12,my-5,2.2f,150,104,52); }
+    else disc(mx, my, 13, meat_kind==1?C(214,164,52):meat_kind==2?C(176,52,34):C(112, 62, 40));
     disc(mx - 4, my - 5, 7, C(150, 92, 58));
     disc(mx - 5, my - 6, 2.8f, C(205, 150, 108));
     if (aligned && ((int)(t * 6) & 1)) text_s(102, 208, "TAP!", 3, 40, 190, 70);
-    else text_s(102, 216, "ALIGN FORK!", 1, 255, 220, 160);
+    else text_s(102, 216, meat_kind==1?"GOLDEN! ALIGN!":meat_kind==2?"SPICY! ALIGN!":meat_kind==3?"GARLIC! ALIGN!":"ALIGN FORK!", 1, 255, 220, 160);
 }
 static void draw_particles(void) {
     for (int i = 0; i < MAX_PART; i++) if (parts[i].alive) {
@@ -1841,7 +1868,7 @@ static void draw_hud(float t) {
     snprintf(buf, sizeof(buf), "LV%d", level);
     draw_text(62, 76, buf, 2, 255, 220, 150);
     if (combo >= 2) {
-        snprintf(buf, sizeof(buf), "COMBO x%d", combo);
+        snprintf(buf, sizeof(buf), combo>=6?"FEVER x%d":"COMBO x%d", combo);
         text_s(180, 16, buf, 2, 255, 214, 90);
     }
     // forkful pips
@@ -1850,6 +1877,9 @@ static void draw_hud(float t) {
         if (i < forkfuls_done) { disc(x, 340, 5.5f, C(255, 196, 84)); disc(x - 1.5f, 338, 2, C(255, 244, 210)); }
         else ring_glow(x, 340, 5.5f, 1.8f, 220, 200, 170, 0.55f);
     }
+    draw_text(24, 196, "MESS", 1, 255, 170, 140);
+    if (LV()->heat) draw_text(306, 196, "HEAT", 1, 255, 170, 110);
+    if (rhythm > 0.05f) { rect(126, 306, 108, 5, C(44,28,22)); rect(126,306,(int)(108*rhythm),5,C(255,214,90)); text_s(180,296,"RHYTHM",1,255,230,160); }
     // bite meter + sweet-spot needle (twirl) / mouth meter (bite)
     if (phase == PH_TWIRL) {
         rect(96, 318, 168, 9, C(44, 28, 22));
@@ -2027,6 +2057,8 @@ static void render_ui(float t) {
         if ((int)(t * 1.6f) & 1) text_s(180, 284, "TAP TO START", 2, 255, 224, 120);
     } else if (state == ST_TITLE) {
         text_s(180, 30, "SPAGHETTI SMITH", 2, 255, 238, 180);
+        { int rank = bank_points + hi_score; const char *rn = rank>12000?"NONNA LEGEND":rank>6000?"HEAD CHEF":rank>2500?"SOUS CHEF":rank>800?"LINE COOK":"DISHWASHER";
+          draw_text_c(180, 48, rn, 1, 255, 220, 150); }
         snprintf(buf, sizeof(buf), "BANK %d  UNLOCKS %d/%d  HI %d",
                  bank_points, unlocks_owned(), UN_COUNT, hi_score);
         if (sel_level > 6) snprintf(buf, sizeof(buf), "< ENDLESS >");
@@ -2054,6 +2086,7 @@ static void render_ui(float t) {
         draw_text_c(180, 168, LV()->desc, 1, 255, 236, 206);
         snprintf(buf, sizeof(buf), "%d FORKFULS  %d SEC", forkfuls_target, (int)plate_time_max);
         draw_text_c(180, 190, buf, 1, 220, 240, 200);
+        if (plate_modifier()) text_s(180, 206, modifier_name(), 2, 255, 190, 110);
     } else if (state == ST_PLAY) {
         draw_hud(t);
     } else if (state == ST_OVER) {
@@ -2081,7 +2114,7 @@ static void render_ui(float t) {
 
 // ---------- encoder: shared knob_controls (direction-switch) ----------
 // Module raw: A fall = +1, B fall = -1. KC_ENC_SIGN=-1 makes CW knob =
-// +detents = clockwise fork/menus (Erik-verified convention, see RINGWARDEN).
+// +detents = clockwise fork/menus (Erik-verified convention, see Ringfall).
 #define KC_ENC_SIGN (-1)
 static float knob_gain(float det_per_sec) {
     if (det_per_sec <= 15.0f) return 1.0f;
@@ -2903,7 +2936,7 @@ static void logic_tests(void) {
     CHECK(phase == PH_SLAP && combo == 0 && uncanny == 0 && mess > 0, "mistime slaps");
     // meatball catch window
     phase = PH_TWIRL; bite_size = 0.2f; meat_active = 1;
-    meat_angle = 1.0f; fork_angle = 1.1f; meat_bonus = 0;
+    meat_angle = 1.0f; fork_angle = 1.1f; meat_bonus = 0; meat_kind = 0;
     play_tap();
     CHECK(meat_active == 0 && meat_bonus == 150, "meatball aligned catch");
     meat_active = 1; meat_angle = 1.0f; fork_angle = 2.5f; bite_size = 0.2f;
@@ -2952,7 +2985,33 @@ static void logic_tests(void) {
         CHECK(forkfuls_done > done0 || phase == PH_TWIRL, "script plate progresses");
         printf("SCRIPTED score=%d combo=%d plate=%d/%d phase=%d\n", score, combo, forkfuls_done, forkfuls_target, phase);
     }
+    // improvements: rhythm/fever/parmesan/metronome/meat kinds/modifier
+    rhythm=1; combo=6; unlock_mask |= (1<<UN_PARMESAN);
+    CHECK(bite_points(1,3,6) > bite_points(1,3,0), "rhythm fever parmesan points");
+    unlock_mask |= (1<<UN_METRONOME); CHECK(judge_bite(0.89f)==3, "metronome wider perfect");
+    unlock_mask=0; rhythm=0;
+    phase=PH_TWIRL; bite_size=0.2f; meat_active=1; meat_kind=1; meat_angle=1; fork_angle=1.05f; play_tap();
+    CHECK(meat_bonus==300, "golden meatball 300");
+    meat_active=1; meat_kind=3; meat_angle=1; fork_angle=1.05f; plate_timer=20; plate_time_max=45; play_tap();
+    CHECK(plate_timer>23.9f, "garlic bread +4s");
+    endless_mode=1; plate_no=7; CHECK(plate_modifier()==3, "endless modifier rotates");
+    endless_mode=0;
     printf("LOGIC TESTS %s (%d fails)\n", fails ? "FAIL" : "PASS", fails);
+}
+static void write_video_frames(void) {
+    hi_score=4820; bank_points=640; unlocked_level=6; sel_level=1; to_title();
+    for (int fr=0; fr<540; fr++) {
+        float t=fr/30.0f, dt=1.0f/30.0f;
+        if (fr==30) handle_input(0,0,1,180,180,1,dt,t);
+        if (state==ST_PLAY && phase==PH_TWIRL) {
+            if (fr%2==0) handle_input(1,1,0,180,180,0,dt,t);
+            if (bite_size>=0.72f) handle_input(0,0,1,180,180,1,dt,t);
+        } else if (state==ST_PLAY && phase==PH_BITE && mouth_open>0.95f)
+            handle_input(0,0,1,180,180,1,dt,t);
+        state_update(dt); game_update(dt); render_scene(t); render_ui(t);
+        char path[64]; snprintf(path,sizeof(path),"frames/frame_%04d.ppm",fr); write_ppm(path);
+    }
+    printf("VIDEO frames=540 score=%d combo=%d plate=%d/%d\n",score,combo,forkfuls_done,forkfuls_target);
 }
 int main(void) {
     g_fb = malloc(W * H * 2);
@@ -2962,6 +3021,7 @@ int main(void) {
     face_bake();
     printf("host bake %.0f ms\n", (double)(clock() - b0) * 1000.0 / CLOCKS_PER_SEC);
     audio_engine_init();
+    if (getenv("SPAG_VIDEO")) { write_video_frames(); return 0; }
     logic_tests();
     if (fails) return 1;
     float dt = 1.0f / 60.0f, t = 0;

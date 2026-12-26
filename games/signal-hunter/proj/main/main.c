@@ -101,21 +101,11 @@ static void disc(float cx, float cy, float r, uint16_t c) {
 }
 // AA ring: analytic radial falloff, additive glow
 static void ring_glow(float cx, float cy, float r, float width, int cr, int cg, int cb, float gain) {
-    int ext = (int)(r + width + 2);
-    int x0 = (int)cx - ext, x1 = (int)cx + ext, y0 = (int)cy - ext, y1 = (int)cy + ext;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 >= W) x1 = W - 1;
-    if (y1 >= H) y1 = H - 1;
-    for (int y = y0; y <= y1; y++)
-        for (int x = x0; x <= x1; x++) {
-            float dx = x - cx, dy = y - cy;
-            float d = sqrtf(dx * dx + dy * dy);
-            float a = 1.0f - fabsf(d - r) / width;
-            if (a <= 0) continue;
-            a = a * a * gain;
-            add_px(x, y, (int)(cr * a), (int)(cg * a), (int)(cb * a));
-        }
+    // annular stamps: O(circumference), no bbox sqrt scan (perf fix)
+    int steps=(int)(r*6.3f)+8; if(steps<16)steps=16;
+    for(int i=0;i<steps;i++){float a=TAU_F*i/steps,ca=cosf(a),sa=sinf(a);
+      for(int k=-1;k<=1;k++){float rr=r+k*width*0.45f;float g=gain*(k?0.35f:1.0f);
+        add_px((int)(cx+rr*ca),(int)(cy+rr*sa),(int)(cr*g),(int)(cg*g),(int)(cb*g));}}
 }
 // glow line: 3 passes (wide faint, mid, core) with round falloff stamps
 static void glow_line(float x0, float y0, float x1, float y1, int cr, int cg, int cb, float gain) {
@@ -260,8 +250,8 @@ static void bg_prerender(void) {
         bg_fb[y * W + x] = C(r, g, b);
     }
 }
-static uint16_t turbo_lut[256];
-static void turbo_init(void) {
+static uint16_t turbo_lut[256]; static uint8_t xbin_lut[292];
+static void turbo_init(void) { for(int x=0;x<292;x++) xbin_lut[x]=x*256/292;
     static const float st[6][4] = {{0,0,0,20},{0.2f,0,0,100},{0.5f,0,180,255},
                                    {0.75f,255,255,0},{0.9f,255,0,0},{1,255,255,255}};
     for (int i = 0; i < 256; i++) {
@@ -274,7 +264,7 @@ static void turbo_init(void) {
     }
 }
 static void panel(int x, int y, int w, int h) {
-    for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) blend_px(i, j, 6, 16, 36, 208);
+    rect(x,y,w,h,C(6,16,36)); // solid fill, no per-pixel blend (perf)
     glow_line(x, y, x + w, y, 60, 220, 255, 0.7f);
     glow_line(x, y + h, x + w, y + h, 60, 220, 255, 0.7f);
     glow_line(x, y, x, y + h, 60, 220, 255, 0.7f);
@@ -336,8 +326,8 @@ enum { MODE_WFM, MODE_NFM, MODE_AM, MODE_SSB, MODE_CW, MODE_COUNT };
 static const char *mode_names[MODE_COUNT] = {"WFM", "NFM", "AM", "SSB", "CW"};
 static const uint32_t mode_step[MODE_COUNT] = {50000, 6250, 1000, 100, 50};
 static const uint32_t mode_bw_def[MODE_COUNT] = {180000, 12500, 6000, 2700, 500};
-enum { SIG_FM, SIG_VOICE, SIG_AM, SIG_SSB, SIG_CW, SIG_FT8, SIG_POCSAG, SIG_ADSB, SIG_PIRATE, SIG_DECOY };
-static const char *sig_type_names[] = {"FM BCST","VOICE","AM","SSB","CW","FT8","POCSAG","ADS-B","PIRATE","DECOY"};
+enum { SIG_FM, SIG_VOICE, SIG_AM, SIG_SSB, SIG_CW, SIG_FT8, SIG_POCSAG, SIG_ADSB, SIG_PIRATE, SIG_DECOY, SIG_DMR, SIG_LORA };
+static const char *sig_type_names[] = {"FM BCST","VOICE","AM","SSB","CW","FT8","POCSAG","ADS-B","PIRATE","DECOY","DMR","LORA"};
 typedef struct {
     const char *name; uint32_t lo, hi, span; int def_mode; float time_s;
     int types[6]; int ntypes;
@@ -346,11 +336,13 @@ static const band_t bands[] = {
     {"FM BROADCAST", 88000000u, 108000000u, 4000000u, MODE_WFM, 150, {SIG_FM,SIG_FM,SIG_PIRATE,SIG_FM,SIG_DECOY,0}, 5},
     {"AIRBAND",     118000000u, 137000000u, 2000000u, MODE_AM,  150, {SIG_AM,SIG_AM,SIG_ADSB,SIG_AM,SIG_DECOY,0}, 5},
     {"2M HAM",      144000000u, 148000000u, 1000000u, MODE_NFM, 140, {SIG_VOICE,SIG_FT8,SIG_CW,SIG_VOICE,SIG_DECOY,0}, 5},
-    {"70CM HAM",    430000000u, 440000000u, 2000000u, MODE_NFM, 140, {SIG_VOICE,SIG_POCSAG,SIG_VOICE,SIG_FT8,SIG_DECOY,0}, 5},
+    {"70CM HAM",    430000000u, 440000000u, 2000000u, MODE_NFM, 140, {SIG_VOICE,SIG_DMR,SIG_VOICE,SIG_FT8,SIG_DECOY,0}, 5},
     {"HF SHORTWAVE",  3500000u,  14350000u, 1000000u, MODE_SSB, 170, {SIG_SSB,SIG_CW,SIG_FT8,SIG_SSB,SIG_PIRATE,SIG_DECOY}, 6},
-    {"900 ISM",     902000000u, 928000000u, 4000000u, MODE_NFM, 130, {SIG_POCSAG,SIG_ADSB,SIG_VOICE,SIG_POCSAG,SIG_DECOY,0}, 5},
+    {"900 ISM",     902000000u, 928000000u, 4000000u, MODE_NFM, 130, {SIG_POCSAG,SIG_LORA,SIG_VOICE,SIG_POCSAG,SIG_DECOY,0}, 5},
+    {"NOAA WX",162400000u,162550000u,500000u,MODE_NFM,120,{SIG_VOICE,SIG_VOICE,SIG_CW,SIG_DECOY,0,0},4},
+    {"GMRS",462550000u,467725000u,2000000u,MODE_NFM,130,{SIG_VOICE,SIG_DMR,SIG_VOICE,SIG_POCSAG,SIG_DECOY,0},5},
 };
-#define NBANDS 6
+#define NBANDS 8
 #define MAX_SIG 10
 typedef struct {
     int alive, type, need_mode, decoded, decoy;
@@ -380,7 +372,7 @@ static char dongle_info[64] = "NO DONGLE";
 static volatile uint32_t iq_bytes_total, iq_drops;
 static float eff_sps;
 #define BINS 256
-static float spec_bins[BINS], spec_smooth[BINS];
+static float spec_bins[BINS], spec_smooth[BINS], spec_peak[BINS];
 #define WF_ROWS 92
 static uint8_t wf[WF_ROWS][BINS]; static int wf_head, wf_tick;
 #define MAX_PART 512
@@ -410,6 +402,8 @@ static float sig_env(const signal_t *s, float t) {
         return ((int)(s->seed * 65535) >> slot) & 1 ? 1.0f : 0.05f; }
     case SIG_FT8: { float ph = fmodf(t + s->seed * 15.0f, 15.0f); return ph < 12.6f ? 0.9f : 0.04f; }
     case SIG_POCSAG: { float ph = fmodf(t * 0.7f + s->seed * 7.0f, 3.0f); return ph < 0.55f ? 1.0f : 0.03f; }
+    case SIG_DMR: { float ph=fmodf(t*16.0f+s->seed,1.0f); return ph<0.5f?0.95f:0.08f; }
+    case SIG_LORA: { float ph=fmodf(t*0.5f+s->seed*4,4.0f); return ph<1.4f?0.85f:0.03f; }
     case SIG_ADSB: { float ph = fmodf(t * 2.0f + s->seed * 5.0f, 1.0f); return ph < 0.06f ? 1.0f : 0.02f; }
     case SIG_SSB: case SIG_VOICE: case SIG_AM: { // syllable envelope + QSB fade
         float syl = 0.45f + 0.55f * fabsf(sinf(t * 3.1f + s->seed * 20) * sinf(t * 0.83f + s->seed * 9));
@@ -424,6 +418,7 @@ static uint32_t sig_bw_for(int type) {
     case SIG_VOICE: return 12500; case SIG_AM: return 6000;
     case SIG_SSB: return 2700; case SIG_CW: return 400;
     case SIG_FT8: return 2500; case SIG_POCSAG: return 12500;
+    case SIG_DMR: return 12500; case SIG_LORA: return 125000;
     case SIG_ADSB: return 1000000; default: return 25000;
     }
 }
@@ -479,26 +474,26 @@ static void spec_compute_sim(float t) {
     double span = span_hz(), lo = center_hz - span / 2;
     for (int i = 0; i < BINS; i++) {
         double f = lo + span * i / (BINS - 1);
-        float v = 0.12f + hash2(i, (int)(t * 30)) * 0.06f; // noise floor
-        v += 0.05f * expf(-powf((float)((f - lo) / span - 0.5f) * 3.0f, 2)); // center hump
+        float v = 0.12f + hash2(i, (int)(t * 30)) * 0.06f;
+        { float ch=(float)((f-lo)/span-0.5f)*3.0f; v += 0.05f * expf(-ch*ch); }
         for (int k = 0; k < MAX_SIG; k++) {
             signal_t *s = &sigs[k]; if (!s->alive) continue;
-            double df = f - s->freq;
+            double df = f - s->freq; if (fabs(df) > s->bw*3 + span/BINS*4) continue; // perf skip
             float env = sig_env(s, t);
             float shape = 0;
             double bw = s->bw;
             if (s->type == SIG_FT8) { // comb of tones in 2.5k
                 for (int tone = 0; tone < 8; tone++) {
                     double tf = s->freq + tone * 300.0;
-                    shape += expf(-powf((float)((f - tf) / (span / BINS * 1.2)), 2)) * 0.5f;
+                    shape += expf(-((float)((f-tf)/(span/BINS*1.2)))*((float)((f-tf)/(span/BINS*1.2)))) * 0.5f;
                 }
                 if (shape > 1) shape = 1;
             } else if (s->type == SIG_SSB) { // upper sideband only
-                shape = (df > 300 && df < bw) ? expf(-powf((float)((df - bw * 0.45) / (bw * 0.5)), 2)) : 0;
+                shape = (df > 300 && df < bw) ? expf(-((float)((df-bw*0.45)/(bw*0.5)))*((float)((df-bw*0.45)/(bw*0.5)))) : 0;
             } else if (s->type == SIG_FM || s->type == SIG_PIRATE) { // flat-top wide
-                shape = expf(-powf((float)(df / (bw * 0.62)), 4));
+                shape = expf(-((float)(df/(bw*0.62)))*((float)(df/(bw*0.62)))*((float)(df/(bw*0.62)))*((float)(df/(bw*0.62))));
             } else {
-                shape = expf(-powf((float)(df / (bw * 0.5 + span / BINS)), 2));
+                shape = expf(-((float)(df/(bw*0.5+span/BINS)))*((float)(df/(bw*0.5+span/BINS))));
             }
             float amp = s->strength * env * shape;
             if (s->decoded) amp *= 0.35f;
@@ -510,6 +505,7 @@ static void spec_compute_sim(float t) {
 static void wf_push(void) {
     for (int i = 0; i < BINS; i++) {
         spec_smooth[i] = spec_smooth[i] * 0.55f + spec_bins[i] * 0.45f;
+        if(spec_smooth[i]>spec_peak[i])spec_peak[i]=spec_smooth[i]; else spec_peak[i]*=0.985f;
         wf[wf_head][i] = (uint8_t)(powf(clampf(spec_smooth[i], 0, 1), 0.72f) * 255);
     }
     wf_head = (wf_head + 1) % WF_ROWS;
@@ -665,7 +661,7 @@ static void audio_render(float *out, int n) {
         float snr = dm_snr, off = dm_offset;
         float noise = aud_noise();
         a_lp += (noise - a_lp) * (0.08f + 0.25f * (1.0f - snr));
-        float static_lvl = 0.30f * (1.0f - snr * 0.85f) + 0.02f;
+        float static_lvl = (0.30f * (1.0f - snr * 0.85f) + 0.02f) * (snr>0.75f?0.35f:1.0f); // squelch
         v += a_lp * static_lvl;
         float sig = 0;
         float key = dm_key ? 1.0f : 0.0f;
@@ -705,6 +701,8 @@ static void audio_render(float *out, int n) {
             a_ph1 += TAU_F * f / AUD_SR;
             sig = (sinf(a_ph1) > 0 ? 0.4f : -0.4f) * key;
             break; }
+        case SIG_DMR: a_ph1+=TAU_F*((int)(a_t*16)&1?1800:900)/AUD_SR; sig=(sinf(a_ph1)>0?0.35f:-0.35f)*key; break;
+        case SIG_LORA: { float f=600+fmodf(a_t*2.0f,1.0f)*1800+off*400; a_ph1+=TAU_F*f/AUD_SR; sig=sinf(a_ph1)*0.5f*key; break; }
         default: sig = 0; break;
         }
         v += sig * snr * 0.85f * dm_strength;
@@ -726,7 +724,7 @@ static void set_brightness(int p) { (void)p; }
 static void sdr_apply_settings(void) {} static void sdr_request_retune(void) {}
 static void return_to_launcher(void) { diag("LAUNCHER (host no-op)\n"); }
 #endif
-static float g_t;
+static float g_t; static int spec_tick; static int log_scroll;
 static int nearest_signal(double *err_hz) {
     int best = -1; double be = 1e18;
     for (int i = 0; i < MAX_SIG; i++) {
@@ -748,14 +746,14 @@ static void start_band(int bi) {
     diag(buf); diag("\n");
     if (real_mode) sdr_request_retune();
 }
-static void start_run(void) { score = 0; combo = 0; combo_best = 0; start_band(0); }
+static void start_run(void) { score = 0; combo = 0; combo_best = 0; start_band(band_idx); }
 static void complete_decode(int idx) {
     signal_t *s = &sigs[idx];
     s->decoded = 1; found++;
     combo++; if (combo > combo_best) combo_best = combo;
     int mult = 1 + combo / 4; if (mult > 4) mult = 4;
     int pts = (int)((400 + snr_db * 18 + time_left * 2) * mult);
-    score += pts;
+    score += pts; time_left += 6.0f; // decode time bonus
     if (card_count < MAX_CARDS) {
         card_t *c = &cards[card_count];
         snprintf(c->call, sizeof(c->call), "%s", s->call);
@@ -780,10 +778,10 @@ static void game_update(float dt) {
         if (p->life <= 0) p->alive = 0;
     }
     if (state == ST_TITLE) { // attract: slow auto-tune sweep over sim band
-        if (band_idx != 0 || !sigs[0].alive) { band_idx = 0; gen_band(0, g_t); }
-        tune_hz = 98100000.0 + sinf(g_t * 0.11f) * 6000000.0;
-        center_hz = tune_hz; cur_mode = MODE_WFM;
-        if (!real_mode) spec_compute_sim(g_t);
+        if (!sigs[0].alive) gen_band(band_idx, g_t);
+        { const band_t *b=&bands[band_idx]; double mid=(b->lo+b->hi)/2.0;
+          tune_hz = mid + sinf(g_t*0.11f)*(b->hi-b->lo)*0.3; center_hz=tune_hz; cur_mode=b->def_mode; }
+        if (!real_mode && ((++spec_tick & 1) == 0 || state==ST_CARD)) spec_compute_sim(g_t); // 30Hz spectrum, 60fps render
         dm_type = SIG_FM; dm_snr = 0.55f; dm_strength = 0.8f; dm_mode_ok = 1; dm_offset = sinf(g_t * 0.11f) * 0.3f; dm_key = 1;
     }
     if (state != ST_PLAY && state != ST_CARD) {
@@ -840,7 +838,7 @@ static void game_update(float dt) {
         }
     }
     if (lock_idx < 0) { dm_snr = 0.04f; dm_strength = 0.4f; dm_key = 0; dm_offset = 0; }
-    if (!real_mode) spec_compute_sim(g_t);
+    if (!real_mode && ((++spec_tick & 1) == 0 || state==ST_CARD)) spec_compute_sim(g_t); // 30Hz spectrum, 60fps render
     if ((++wf_tick & 1) == 0) wf_push();
     dsp_offset_hz = tune_hz - center_hz;
 }
@@ -896,7 +894,7 @@ static void handle_input(int detents, float velocity_det_s, int touching, int tx
     }
     if (touch_edge && tx > 272 && ty > 44 && ty < 92) { settings_open = 1; buzz(1400, 25); return; }
     if (state == ST_TITLE) {
-        if (detents) band_idx = (band_idx + (detents > 0 ? 1 : NBANDS - 1)) % NBANDS;
+        if (detents) { band_idx = (band_idx + (detents > 0 ? 1 : NBANDS - 1)) % NBANDS; gen_band(band_idx,g_t); buzz(1300,20); }
         if (touch_edge) {
             if (ty > 250 && ty < 292) state = ST_HOWTO;
             else if (ty >= 292) state = ST_LOG;
@@ -906,7 +904,8 @@ static void handle_input(int detents, float velocity_det_s, int touching, int tx
         return;
     }
     if (state == ST_HOWTO || state == ST_LOG) {
-        if (touch_edge) state = ST_TITLE;
+        if (detents && state==ST_LOG) log_scroll=clampf(log_scroll+(detents>0?1:-1),0,card_count>9?card_count-9:0);
+        else if (touch_edge) state = ST_TITLE;
         return;
     }
     if (state == ST_CARD) {
@@ -974,11 +973,11 @@ static void draw_spectrum_wf(float t) {
     // grid
     for (int i = 1; i < 8; i++) {
         int x = SPEC_X + SPEC_W * i / 8;
-        glow_line(x, SPEC_Y, x, WF_Y + WF_ROWS, 30, 70, 90, 0.35f);
+        for(int y=SPEC_Y;y<WF_Y+WF_ROWS;y+=2) px(x,y,C(18,44,58));
     }
     for (int i = 1; i < 4; i++) {
         int y = SPEC_Y + SPEC_H * i / 4;
-        glow_line(SPEC_X, y, SPEC_X + SPEC_W, y, 30, 70, 90, 0.3f);
+        for(int x=SPEC_X;x<SPEC_X+SPEC_W;x+=2) px(x,y,C(18,44,58));
     }
     // waterfall (newest row at top)
     for (int row = 0; row < WF_ROWS; row++) {
@@ -986,17 +985,19 @@ static void draw_spectrum_wf(float t) {
         int y = WF_Y + row;
         uint16_t *dst = &g_fb[y * W + SPEC_X];
         for (int x = 0; x < SPEC_W; x++) {
-            int bin = x * BINS / SPEC_W;
+            int bin = xbin_lut[x];
             dst[x] = turbo_lut[wf[src][bin]];
         }
     }
     // spectrum filled glow trace
     for (int x = 0; x < SPEC_W; x++) {
-        int bin = x * BINS / SPEC_W;
+        int bin = xbin_lut[x];
         float v = spec_smooth[bin];
         int top = SPEC_Y + SPEC_H - (int)(v * (SPEC_H - 4));
-        for (int y = top + 2; y < SPEC_Y + SPEC_H; y += 2)
-            blend_px(SPEC_X + x, y, 0, 120, 180, 60);
+        for (int y = top + 3; y < SPEC_Y + SPEC_H; y += 3)
+            px(SPEC_X + x, y, C(0,42,72)); // fast fill, no blend
+        int pk = SPEC_Y + SPEC_H - (int)(spec_peak[bin] * (SPEC_H - 4));
+        add_px(SPEC_X + x, pk, 255, 190, 60); // peak-hold trace
         add_px(SPEC_X + x, top, 120, 255, 255);
         add_px(SPEC_X + x, top + 1, 40, 220, 255);
         add_px(SPEC_X + x, top - 1, 60, 180, 220);
@@ -1019,6 +1020,8 @@ static void draw_spectrum_wf(float t) {
         glow_line(lx + 4, SPEC_Y + 6, lx + 10, SPEC_Y + 6, c, cg, 140, 0.9f);
         glow_line(lx, SPEC_Y + 2, lx, SPEC_Y + 12, c, cg, 140, 0.9f);
     }
+    { char fb[32]; fmt_freq(fb,sizeof(fb),center_hz-span/2); draw_text(SPEC_X+2,SPEC_Y+2,fb,1,150,210,240);
+      fmt_freq(fb,sizeof(fb),center_hz+span/2); draw_text(SPEC_X+SPEC_W-text_w(fb,1)-2,SPEC_Y+2,fb,1,150,210,240); }
     (void)t;
 }
 static void draw_hud(float t) {
@@ -1047,13 +1050,20 @@ static void draw_hud(float t) {
     draw_text_c(104, 306, buf, 2, 170, 220, 255);
     snprintf(buf, sizeof(buf), "SNR %.0fDB", snr_db);
     draw_text_c(192, 306, buf, 2, quality > 0.52f ? 140 : 200, 255, quality > 0.52f ? 170 : 220);
-    snprintf(buf, sizeof(buf), "%d/%d", found, need_found);
-    draw_text_c(276, 306, buf, 2, 255, 236, 170);
+    snprintf(buf, sizeof(buf), "%d/%d x%d", found, need_found, 1+combo/4>4?4:1+combo/4);
+    draw_text_c(262, 306, buf, 2, 255, 236, 170);
     // decode progress + scan energy bars
     rect(90, 326, 180, 7, C(30, 50, 80));
     rect(90, 326, (int)(180 * clampf(decode_prog, 0, 1)), 7, C(90, 255, 170));
     rect(90, 337, 180, 4, C(30, 44, 70));
     rect(90, 337, (int)(180 * clampf(scan_energy, 0, 1)), 4, C(255, 210, 90));
+    if (lock_idx>=0 && state==ST_PLAY) { signal_t *s=&sigs[lock_idx]; char hb[48];
+        if (s->decoy) snprintf(hb,sizeof(hb),"DECOY - MOVE ON");
+        else if (cur_mode!=s->need_mode) snprintf(hb,sizeof(hb),"TRY %s MODE",mode_names[s->need_mode]);
+        else if (quality<=0.52f) snprintf(hb,sizeof(hb),"%s CENTER + BW",tune_hz<s->freq?"TUNE UP":"TUNE DOWN");
+        else snprintf(hb,sizeof(hb),"LOCKED - DECODING");
+        draw_text_c(180,262-14,hb,1,255,230,150); }
+    if (real_mode) { char db[64]; snprintf(db,sizeof(db),"RF %.2fMSPS DROP %u",(double)eff_sps/1e6,(unsigned)iq_drops); draw_text_c(180,66,db,1,140,255,190); }
     if (banner_t > 0) {
         float f = clampf(banner_t, 0, 1);
         rect(70, 112, 220, 24, C(4, 12, 26));
@@ -1087,7 +1097,7 @@ static void draw_settings(void) {
     draw_text_c(180, 316, dongle_info, 1, 140, 220, 190);
 }
 static void render(float t) {
-    memcpy(g_fb, bg_fb, W * H * 2);
+    { uint16_t bgc=C(3,9,20); for(int i=0;i<W*H;i++) g_fb[i]=bgc; } // fast bg (perf)
     draw_spectrum_wf(t);
     if (state == ST_TITLE) {
         draw_text_c(180, 10, "SIGNAL", 4, 30, 90, 140);
@@ -1096,12 +1106,13 @@ static void render(float t) {
         // waterfall already drawn behind; title panel bottom
         panel(52, 238, 256, 104);
         char buf[64];
-        snprintf(buf, sizeof(buf), "HI %d  CARDS %d", hi_score, card_count);
-        draw_text_c(180, 246, buf, 2, 255, 236, 170);
-        draw_text_c(180, 268, real_mode ? "DONGLE: REAL RF" : "NO DONGLE: SIM MODE", 2,
+        snprintf(buf, sizeof(buf), "HI %d CARDS %d %s", hi_score, card_count, card_count>=24?"RANK ELITE":card_count>=12?"RANK PRO":card_count>=5?"RANK HUNTER":"RANK ROOKIE");
+        draw_text_c(180, 264, buf, 1, 255, 236, 170);
+        draw_text_c(180, 278, real_mode ? "DONGLE: REAL RF" : "NO DONGLE: SIM MODE", 2,
                     real_mode ? 140 : 255, real_mode ? 255 : 214, 170);
+        { char bb[64]; snprintf(bb,sizeof(bb),"< %s >",bands[band_idx].name); draw_text_c(180,244,bb,2,150,240,255); }
         draw_text_c(180, 290, "TOUCH TO HUNT", 3, 255, 240, 170);
-        draw_text_c(180, 318, "HOW TO      INTEL LOG", 1, 160, 210, 240);
+        draw_text_c(180, 322, "HOW TO      INTEL LOG", 1, 160, 210, 240);
     } else if (state == ST_HOWTO) {
         panel(40, 52, 280, 256);
         draw_text_c(180, 64, "HOW TO HUNT", 3, 235, 250, 255);
@@ -1117,11 +1128,11 @@ static void render(float t) {
         panel(40, 52, 280, 256);
         draw_text_c(180, 64, "INTEL LOG", 3, 235, 250, 255);
         if (card_count == 0) draw_text_c(180, 150, "NO CARDS YET", 2, 200, 220, 240);
-        for (int i = 0; i < card_count && i < 9; i++) {
+        for (int i = log_scroll; i < card_count && i < log_scroll+9; i++) {
             char buf[64], fb[32];
             fmt_freq(fb, sizeof(fb), cards[i].freq);
             snprintf(buf, sizeof(buf), "%.11s %.9s %.20s", cards[i].call, cards[i].type, fb);
-            draw_text_c(180, 100 + i * 22, buf, 2, 190, 240, 210);
+            draw_text_c(180, 100 + (i-log_scroll) * 22, buf, 2, 190, 240, 210);
         }
         draw_text_c(180, 284, "TOUCH TO RETURN", 1, 160, 210, 240);
     } else if (state == ST_CARD && last_card >= 0) {
@@ -1137,7 +1148,8 @@ static void render(float t) {
         draw_text_c(180, 200, c->msg, 2, 255, 236, 170);
         snprintf(buf, sizeof(buf), "+%d PTS  COMBO x%d", c->pts, 1 + combo / 4 > 4 ? 4 : 1 + combo / 4);
         draw_text_c(180, 226, buf, 2, 200, 240, 210);
-        if ((int)(t * 1.6f) & 1) draw_text_c(180, 244, "TOUCH TO CONTINUE", 1, 220, 245, 255);
+        draw_text_c(180, 238, c->pts>1800?"GRADE S":c->pts>1200?"GRADE A":c->pts>800?"GRADE B":"GRADE C",1,255,220,120);
+        if ((int)(t * 1.6f) & 1) draw_text_c(180, 252, "TOUCH TO CONTINUE", 1, 220, 245, 255);
     } else if (state == ST_BANDCLEAR) {
         draw_hud(t);
         panel(58, 116, 244, 128);
