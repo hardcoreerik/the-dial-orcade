@@ -1,0 +1,20 @@
+# Knob launcher partition table, 16MB flash, 8 OTA slots x 1.5MB.
+# nvs + phy_init + otadata + factory keep exact 6-slot offsets/sizes so
+# saves/settings survive untouched. App partitions 64KB aligned.
+# ota_0 ElfOffRoad, ota_1 RINGWARDEN, ota_2 SIGNAL HUNTER,
+# ota_3 VAULTBREAKER, ota_4 RINGBREAK, ota_5 TUBEFALL,
+# ota_6 SPAGHETTI SMITH, ota_7 empty. assets unchanged @0xD20000.
+# Name,     Type, SubType,  Offset,   Size,     Flags
+nvs,        data, nvs,      0x9000,   0x6000,
+phy_init,   data, phy,      0xf000,   0x1000,
+otadata,    data, ota,      0x10000,  0x2000,
+factory,    app,  factory,  0x20000,  0x100000,
+ota_0,      app,  ota_0,    0x120000, 0x180000,
+ota_1,      app,  ota_1,    0x2A0000, 0x180000,
+ota_2,      app,  ota_2,    0x420000, 0x180000,
+ota_3,      app,  ota_3,    0x5A0000, 0x180000,
+ota_4,      app,  ota_4,    0x720000, 0x180000,
+ota_5,      app,  ota_5,    0x8A0000, 0x180000,
+ota_6,      app,  ota_6,    0xA20000, 0x180000,
+ota_7,      app,  ota_7,    0xBA0000, 0x180000,
+assets,     data, spiffs,   0xD20000, 0x2E0000,
