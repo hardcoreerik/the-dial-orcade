@@ -292,3 +292,16 @@ and the port is honest about it:
 ## License
 
 AGPL-3.0, same as the rest of THE DIAL ORCADE. See `../LICENSE`.
+
+## Display + encoder fixes (2026-12-26)
+
+- GC9A01 init now matches M5GFX (OrcDial-proven): gamma table
+  lengths, TEON parameter, DISPON -> INVON -> COLMOD -> MADCTL
+  order, backlight PWM 44.1 kHz, SPI 80 MHz. Solid colors and
+  quadrants verified clean on hardware; slight diagonal banding
+  remains visible on solid fills and is accepted for now.
+- Encoder ISR velocity EMA is integer-only. The previous float
+  math in the GPIO ISR caused a coprocessor-exception panic
+  (blackout reboot to launcher) when spinning the dial.
+- Launcher + all 8 games rebuilt, flashed and digest-verified
+  on the bench M5Dial; all 8 slots valid, launcher menu 17 fps.

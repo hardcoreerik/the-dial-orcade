@@ -23,7 +23,7 @@ static int32_t s_last_poll;
 static volatile int32_t s_pulses;     // quarter-steps toward next detent
 static volatile uint8_t s_enc_state;
 static volatile uint32_t s_last_det_us;
-static volatile float s_vel;          // detents/sec, signed EMA
+static volatile int32_t s_vel_x100;   // detents/sec x100, signed EMA (integer: no FPU in ISR)
 
 static void IRAM_ATTR enc_isr(void *arg) {
     (void)arg;
@@ -39,9 +39,11 @@ static void IRAM_ATTR enc_isr(void *arg) {
         s_total += dir;
         uint32_t now = (uint32_t)esp_timer_get_time();
         if (s_last_det_us) {
-            float dt = (now - s_last_det_us) / 1e6f;
-            if (dt > 0.002f && dt < 0.5f)
-                s_vel = 0.6f * s_vel + 0.4f * (dir / dt);
+            uint32_t dt_us = now - s_last_det_us;
+            if (dt_us > 2000 && dt_us < 500000) {
+                int32_t inst_x100 = (int32_t)(dir * 100000000 / (int32_t)dt_us);
+                s_vel_x100 = (s_vel_x100 * 6 + inst_x100 * 4) / 10;
+            }
         }
         s_last_det_us = now;
     }
@@ -67,13 +69,13 @@ int kc_encoder_poll(float *vel) {
     int d = (int)(t - s_last_poll);
     s_last_poll = t;
     // decay velocity when the dial has been still >300ms
-    if ((uint32_t)esp_timer_get_time() - s_last_det_us > 300000) s_vel *= 0.9f;
-    if (vel) *vel = s_vel;
+    if ((uint32_t)esp_timer_get_time() - s_last_det_us > 300000) s_vel_x100 = s_vel_x100 * 9 / 10;
+    if (vel) *vel = s_vel_x100 / 100.0f;
     return d;
 }
 int32_t kc_encoder_total(void) { return s_total; }
 uint32_t kc_encoder_rate(void) {
-    float v = s_vel;
+    int32_t v = s_vel_x100 / 100;
     return v < 0 ? (uint32_t)(-v) : (uint32_t)v;
 }
 

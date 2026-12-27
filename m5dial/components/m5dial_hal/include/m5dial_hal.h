@@ -12,12 +12,11 @@
 
 #define M5_LCD_W 240
 #define M5_LCD_H 240
-// SPI clock for GC9A01. 80MHz is the Orcade knob rate and usually works
-// on M5Dial's short internal wiring; if the panel shows sparkle/tearing
-// artifacts on real hardware, drop to 40000000 (40MHz, ~23ms/full frame)
-// or 60000000. Full frame = 115200 bytes = ~11.5ms @80MHz, ~23ms @40MHz.
+// SPI clock for GC9A01: 80MHz, matching M5GFX autodetect for M5Dial
+// (freq_write=80MHz, proven by OrcDial on M5GFX 0.2.31). Full frame =
+// 115200 bytes = ~11.5ms @80MHz.
 #ifndef M5_LCD_SPI_HZ
-#define M5_LCD_SPI_HZ (40 * 1000 * 1000)
+#define M5_LCD_SPI_HZ (80 * 1000 * 1000)
 #endif
 
 // GPIO46 HOLD high: keeps battery power latched on. Call FIRST in app_main.
