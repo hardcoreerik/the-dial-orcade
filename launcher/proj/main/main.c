@@ -966,9 +966,11 @@ static void render(float t) {
     }
     float shx = shake_t > 0 ? sinf(t * 90) * shake_t * 14 : 0;
     // title
-    draw_text_c(181, 37, "KNOB ARCADE", 3, 30, 60, 110);
-    draw_text_c(180, 36, "KNOB ARCADE", 3, 225, 245, 255);
-    draw_text_c(180, 62, "TURN TO PICK - TAP TO PLAY", 1, 150, 190, 230);
+    draw_text_c(181, 15, "THE DIAL", 2, 30, 60, 110);
+    draw_text_c(180, 14, "THE DIAL", 2, 180, 215, 255);
+    draw_text_c(181, 33, "ORCADE", 3, 30, 60, 110);
+    draw_text_c(180, 32, "ORCADE", 3, 225, 245, 255);
+    draw_text_c(180, 60, "8 GAMES - TURN TO PICK - TAP TO PLAY", 1, 150, 190, 230);
     // cards (side first, selected last/on top)
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < NSLOTS; i++) {
