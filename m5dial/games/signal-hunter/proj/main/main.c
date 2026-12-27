@@ -50,6 +50,16 @@ static uint16_t *g_fb;
 static uint16_t *bg_fb;
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -1029,8 +1039,8 @@ static void draw_spectrum_wf(float t) {
         glow_line(lx + 4, SPEC_Y + 6, lx + 10, SPEC_Y + 6, c, cg, 140, 0.9f);
         glow_line(lx, SPEC_Y + 2, lx, SPEC_Y + 12, c, cg, 140, 0.9f);
     }
-    { char fb[32]; fmt_freq(fb,sizeof(fb),center_hz-span/2); draw_text(SPEC_X+2,SPEC_Y+2,fb,1,150,210,240);
-      fmt_freq(fb,sizeof(fb),center_hz+span/2); draw_text(SPEC_X+SPEC_W-text_w(fb,1)-2,SPEC_Y+2,fb,1,150,210,240); }
+    { char fb[32]; fmt_freq(fb,sizeof(fb),center_hz-span/2); draw_text(SPEC_X+2,SPEC_Y+2,fb, 2,150,210,240);
+      fmt_freq(fb,sizeof(fb),center_hz+span/2); draw_text(SPEC_X+SPEC_W-text_w(fb,1)-2,SPEC_Y+2,fb, 2,150,210,240); }
     (void)t;
 }
 static void draw_hud(float t) {
@@ -1042,7 +1052,7 @@ static void draw_hud(float t) {
     draw_text_c(180, 54, buf, 2, real_mode ? 140 : 255, real_mode ? 255 : 214, real_mode ? 170 : 110);
     snprintf(buf, sizeof(buf), "%d", score);
     draw_text_c(54, 24, buf, 2, 255, 236, 170);
-    draw_text_c(58, 42, "SCORE", 1, 160, 200, 230);
+    draw_text_c(58, 42, "SCORE", 2, 160, 200, 230);
     int tl = (int)ceilf(time_left); if (tl < 0) tl = 0;
     snprintf(buf, sizeof(buf), "%d:%02d", tl / 60, tl % 60);
     draw_text_c(58, 54, buf, 2, time_left < 20 ? 255 : 200, time_left < 20 ? 110 : 240, 200);
@@ -1071,8 +1081,8 @@ static void draw_hud(float t) {
         else if (cur_mode!=s->need_mode) snprintf(hb,sizeof(hb),"TRY %s MODE",mode_names[s->need_mode]);
         else if (quality<=0.52f) snprintf(hb,sizeof(hb),"%s CENTER + BW",tune_hz<s->freq?"TUNE UP":"TUNE DOWN");
         else snprintf(hb,sizeof(hb),"LOCKED - DECODING");
-        draw_text_c(180,262-14,hb,1,255,230,150); }
-    if (real_mode) { char db[64]; snprintf(db,sizeof(db),"RF %.2fMSPS DROP %u",(double)eff_sps/1e6,(unsigned)iq_drops); draw_text_c(180,66,db,1,140,255,190); }
+        draw_text_c(180,262-14,hb, 2,255,230,150); }
+    if (real_mode) { char db[64]; snprintf(db,sizeof(db),"RF %.2fMSPS DROP %u",(double)eff_sps/1e6,(unsigned)iq_drops); draw_text_c(180,66,db, 2,140,255,190); }
     if (banner_t > 0) {
         float f = clampf(banner_t, 0, 1);
         rect(70, 112, 220, 24, C(4, 12, 26));
@@ -1103,7 +1113,7 @@ static void draw_settings(void) {
     draw_text_c(180, 264, "LAUNCHER", 2, 255, 214, 120);
     draw_text_c(180, 290, "CLOSE", 3, 255, 224, 120);
     // dongle diag line
-    draw_text_c(180, 316, dongle_info, 1, 140, 220, 190);
+    draw_text_c(180, 316, dongle_info, 2, 140, 220, 190);
 }
 static void render(float t) {
     { uint16_t bgc=C(3,9,20); for(int i=0;i<FBW*FBH;i++) g_fb[i]=bgc; } // fast bg (perf)
@@ -1116,12 +1126,12 @@ static void render(float t) {
         panel(52, 238, 256, 104);
         char buf[64];
         snprintf(buf, sizeof(buf), "HI %d CARDS %d %s", hi_score, card_count, card_count>=24?"RANK ELITE":card_count>=12?"RANK PRO":card_count>=5?"RANK HUNTER":"RANK ROOKIE");
-        draw_text_c(180, 264, buf, 1, 255, 236, 170);
+        draw_text_c(180, 264, buf, 2, 255, 236, 170);
         draw_text_c(180, 278, "SIM MODE ONLY (NO RF)", 2,
                     real_mode ? 140 : 255, real_mode ? 255 : 214, 170);
         { char bb[64]; snprintf(bb,sizeof(bb),"< %s >",bands[band_idx].name); draw_text_c(180,244,bb,2,150,240,255); }
         draw_text_c(180, 290, "TOUCH TO HUNT", 3, 255, 240, 170);
-        draw_text_c(180, 322, "HOW TO      INTEL LOG", 1, 160, 210, 240);
+        draw_text_c(180, 322, "HOW TO      INTEL LOG", 2, 160, 210, 240);
     } else if (state == ST_HOWTO) {
         panel(40, 52, 280, 256);
         draw_text_c(180, 64, "HOW TO HUNT", 3, 235, 250, 255);
@@ -1143,7 +1153,7 @@ static void render(float t) {
             snprintf(buf, sizeof(buf), "%.11s %.9s %.20s", cards[i].call, cards[i].type, fb);
             draw_text_c(180, 100 + (i-log_scroll) * 22, buf, 2, 190, 240, 210);
         }
-        draw_text_c(180, 284, "TOUCH TO RETURN", 1, 160, 210, 240);
+        draw_text_c(180, 284, "TOUCH TO RETURN", 2, 160, 210, 240);
     } else if (state == ST_CARD && last_card >= 0) {
         draw_hud(t);
         card_t *c = &cards[last_card];
@@ -1157,8 +1167,8 @@ static void render(float t) {
         draw_text_c(180, 200, c->msg, 2, 255, 236, 170);
         snprintf(buf, sizeof(buf), "+%d PTS  COMBO x%d", c->pts, 1 + combo / 4 > 4 ? 4 : 1 + combo / 4);
         draw_text_c(180, 226, buf, 2, 200, 240, 210);
-        draw_text_c(180, 238, c->pts>1800?"GRADE S":c->pts>1200?"GRADE A":c->pts>800?"GRADE B":"GRADE C",1,255,220,120);
-        if ((int)(t * 1.6f) & 1) draw_text_c(180, 252, "TOUCH TO CONTINUE", 1, 220, 245, 255);
+        draw_text_c(180, 238, c->pts>1800?"GRADE S":c->pts>1200?"GRADE A":c->pts>800?"GRADE B":"GRADE C", 2,255,220,120);
+        if ((int)(t * 1.6f) & 1) draw_text_c(180, 252, "TOUCH TO CONTINUE", 2, 220, 245, 255);
     } else if (state == ST_BANDCLEAR) {
         draw_hud(t);
         panel(58, 116, 244, 128);
@@ -1167,7 +1177,7 @@ static void render(float t) {
         draw_text_c(180, 168, buf, 3, 240, 252, 255);
         snprintf(buf, sizeof(buf), "NEXT: %s", bands[band_idx + 1].name);
         draw_text_c(180, 200, buf, 2, 170, 225, 255);
-        if ((int)(t * 1.6f) & 1) draw_text_c(180, 222, "TOUCH TO CONTINUE", 1, 220, 245, 255);
+        if ((int)(t * 1.6f) & 1) draw_text_c(180, 222, "TOUCH TO CONTINUE", 2, 220, 245, 255);
     } else if (state == ST_OVER) {
         draw_hud(t);
         panel(58, 116, 244, 140);
@@ -1177,7 +1187,7 @@ static void render(float t) {
         snprintf(buf, sizeof(buf), "HI %d  CARDS %d", hi_score, card_count);
         draw_text_c(180, 204, buf, 2, 255, 236, 170);
         if (state_t > 0.8f && ((int)(t * 1.6f) & 1))
-            draw_text_c(180, 230, "TOUCH TO RETURN", 1, 220, 245, 255);
+            draw_text_c(180, 230, "TOUCH TO RETURN", 2, 220, 245, 255);
     } else {
         draw_hud(t);
     }
@@ -1189,7 +1199,7 @@ static void render(float t) {
     }
     if (!settings_open) draw_gear(296, 68);
     if (settings_open) draw_settings();
-    if (t < osd_until) draw_text_c(180, 344, osd_text, 1, 255, 236, 170);
+    if (t < osd_until) draw_text_c(180, 344, osd_text, 2, 255, 236, 170);
 }
 #ifndef SIGNAL_HOST
 // ---------- platform: Guition JC3636F118C ----------

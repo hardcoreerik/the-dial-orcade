@@ -45,6 +45,16 @@ static uint16_t *g_fb;
 static uint16_t *bg_fb;
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -1555,7 +1565,7 @@ static void render_scene(float t) {
         ring_glow(x, y, 10, 2.2f, r, g, b, 0.95f);
         disc(x - 3, y - 4, 3.2f, C(255, 255, 255));
         char s[2] = { pu_label(p->type)[0], 0 };
-        draw_text_c((int)x, (int)y - 3, s, 1, 255, 255, 255);
+        draw_text_c((int)x, (int)y - 3, s, 2, 255, 255, 255);
     }
     // lasers
     for (int i = 0; i < MAX_LASER; i++) if (lasers[i].alive) {
@@ -1639,7 +1649,7 @@ static void draw_hud(float t) {
     draw_text_c(181, 15, buf, 3, 20, 30, 50);
     draw_text_c(180, 14, buf, 3, 240, 248, 255);
     snprintf(buf, sizeof(buf), "LV%d %s", level, LEVEL_NAMES[level]);
-    draw_text_c(180, 40, buf, 1, th_ar, th_ag, th_ab);
+    draw_text_c(180, 40, buf, 2, th_ar, th_ag, th_ab);
     // lives as chrome pips top-left arc, bricks left top-right
     for (int i = 0; i < lives && i < 7; i++) {
         float a = -2.35f + i * 0.16f;
@@ -1648,7 +1658,7 @@ static void draw_hud(float t) {
     }
     snprintf(buf, sizeof(buf), "%d", bricks_left);
     draw_text_c(300, 96, buf, 2, 200, 225, 255);
-    draw_text_c(300, 112, "LEFT", 1, 140, 175, 215);
+    draw_text_c(300, 112, "LEFT", 2, 140, 175, 215);
     if (combo >= 4) {
         int mult = 1 + combo / 8; if (mult > 8) mult = 8;
         snprintf(buf, sizeof(buf), "%d COMBO x%d", combo, mult);
@@ -1664,13 +1674,13 @@ static void draw_hud(float t) {
     if (magnet_t > 0) strcat(buf, "MAGNET ");
     if (shield_charges > 0) { char s2[24]; snprintf(s2, sizeof(s2), "SHIELDx%d", shield_charges); strcat(buf, s2); }
     if (starpu_t > 0) strcat(buf, "STARx2 ");
-    if (buf[0]) draw_text_c(180, 326, buf, 1, 150, 255, 200);
+    if (buf[0]) draw_text_c(180, 326, buf, 2, 150, 255, 200);
     { float timers[6]={wide_t,laser_t,fire_t,slow_t,magnet_t,starpu_t}; float full[6]={16,14,12,10,16,12};
       int tc[6][3]={{90,220,255},{255,80,80},{255,140,40},{140,160,255},{200,140,255},{255,255,120}};
       int bx=132; for(int i=0;i<6;i++) if(timers[i]>0){ rect(bx,336,22,4,C(35,45,65));
         rect(bx,336,(int)(22*clampf(timers[i]/full[i],0,1)),4,C(tc[i][0],tc[i][1],tc[i][2])); bx+=26; } }
     if (core_alive && bricks_left <= 0) { char cb[24]; snprintf(cb,sizeof(cb),"CORE %d/%d",core_hp,core_max);
-      draw_text_c(180,82,cb,1,255,190,140);
+      draw_text_c(180,82,cb, 2,255,190,140);
       rect(140,92,80,4,C(60,35,35)); rect(140,92,80*core_hp/core_max,4,C(255,150,80)); }
     if (banner_t > 0) {
         float f = clampf(banner_t, 0, 1);
@@ -1704,7 +1714,7 @@ static void draw_settings(void) {
     rect(253, 218, 2, 30, C(90, 200, 255));
     draw_text_c(180, 223, "LAUNCHER", 3, 180, 240, 255);
     draw_text_c(180, 260, "CLOSE", 3, 255, 224, 120);
-    draw_text_c(180, 290, "KNOB = VOLUME", 1, 140, 180, 220);
+    draw_text_c(180, 290, "KNOB = VOLUME", 2, 140, 180, 220);
 }
 static int unl_sel, unl_arm; static float unl_arm_t;
 static void draw_unlocks(float t) {
@@ -1712,7 +1722,7 @@ static void draw_unlocks(float t) {
     char buf[56];
     draw_text_c(180, 44, "UNLOCKS", 3, 255, 224, 120);
     snprintf(buf, sizeof(buf), "BANK %d PTS  %d/%d OWNED", bank_points, unlocks_owned(), UN_COUNT);
-    draw_text_c(180, 72, buf, 1, 200, 240, 255);
+    draw_text_c(180, 72, buf, 2, 200, 240, 255);
     for (int row = 0; row < 7; row++) {
         int idx = unl_sel - 3 + row;
         if (idx < 0 || idx >= UN_COUNT) continue;
@@ -1727,7 +1737,7 @@ static void draw_unlocks(float t) {
         if (owned) {
             const char *st = "OWNED";
             if (idx >= UN_SKIN_GOLD) st = skin_id == idx - UN_SKIN_GOLD + 1 ? "EQUIPPED" : "TAP EQUIP";
-            draw_text_c(262, y + 2, st, 1, 140, 255, 170);
+            draw_text_c(262, y + 2, st, 2, 140, 255, 170);
         } else {
             snprintf(buf, sizeof(buf), "%d", UN_COST[idx]);
             draw_text_c(262, y + 2, buf, 2, afford ? 255 : 255, afford ? 224 : 110, afford ? 120 : 110);
@@ -1746,17 +1756,17 @@ static void render_ui(float t) {
         draw_text_c(180, 40, "RINGBREAK", 4, 245, 250, 255);
         snprintf(buf, sizeof(buf), "LEVEL %d/13  BANK %d  UNLOCKS %d/%d",
                  unlocked_level, bank_points, unlocks_owned(), UN_COUNT);
-        draw_text_c(180, 82, buf, 1, 255, 224, 150);
+        draw_text_c(180, 82, buf, 2, 255, 224, 150);
         int nc = next_unlock_cost();
         if (nc >= 0) {
             snprintf(buf, sizeof(buf), "NEXT UNLOCK %d PTS", nc);
-            draw_text_c(180, 96, buf, 1, 170, 220, 255);
+            draw_text_c(180, 96, buf, 2, 170, 220, 255);
         }
         snprintf(buf, sizeof(buf), "< LV%d %s >", sel_level, LEVEL_NAMES[sel_level]);
         draw_text_c(180, 112, buf, 2, 190, 255, 220);
         if (level_best[sel_level] > 0) {
             snprintf(buf, sizeof(buf), "BEST %d", level_best[sel_level]);
-            draw_text_c(180, 132, buf, 1, 200, 200, 160);
+            draw_text_c(180, 132, buf, 2, 200, 200, 160);
         }
         rect(118, 146, 124, 30, C(50, 38, 10));
         rect(118, 146, 124, 2, C(255, 200, 80));
@@ -1789,12 +1799,12 @@ static void render_ui(float t) {
         snprintf(buf, sizeof(buf), "SCORE %d", score);
         draw_text_c(180, 152, buf, 3, 240, 250, 255);
         snprintf(buf, sizeof(buf), "LEVEL %d  BRICKS %d  COMBO %d", level, bricks_broken_run, combo_best);
-        draw_text_c(180, 184, buf, 1, 170, 210, 255);
+        draw_text_c(180, 184, buf, 2, 170, 210, 255);
         snprintf(buf, sizeof(buf), "+%d PTS BANKED  BANK %d", score, bank_points);
-        draw_text_c(180, 202, buf, 1, 255, 224, 150);
+        draw_text_c(180, 202, buf, 2, 255, 224, 150);
         int nc2 = next_unlock_cost();
         if (nc2 >= 0 && bank_points >= nc2)
-            draw_text_c(180, 216, "NEW UNLOCK AVAILABLE!", 1, 140, 255, 170);
+            draw_text_c(180, 216, "NEW UNLOCK AVAILABLE!", 2, 140, 255, 170);
         snprintf(buf, sizeof(buf), "HI %d", hi_score);
         draw_text_c(180, 232, buf, 2, 255, 214, 90);
         if (state_t > 1.2f && ((int)(t * 1.6f) & 1))

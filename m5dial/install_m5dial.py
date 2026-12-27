@@ -58,7 +58,7 @@ RELEASE_BASE = (
 
 # (offset, release asset filename, label, [local build-output names])
 # Offsets come from partitions.csv (identical in every project):
-# factory 0x20000/0x80000 launcher, ota_0..7 0xC0000 each from 0xA0000.
+# factory 0x20000/0x100000 launcher, ota_0..7 0xC0000 each from 0x120000.
 CORE_FILES = [
     ("0x0", "m5dial-bootloader-0x0.bin", "bootloader",
      ["bootloader.bin"]),
@@ -71,21 +71,21 @@ CORE_FILES = [
 ]
 
 GAME_FILES = [
-    ("0xA0000", "m5dial-slot1-elfoffroad-ota0-0xA0000.bin",
+    ("0x120000", "m5dial-slot1-elfoffroad-ota0-0x120000.bin",
      "ElfOffRoad", ["m5dial_elfoffroad.bin"]),
-    ("0x160000", "m5dial-slot2-ringwarden-ota1-0x160000.bin",
+    ("0x1E0000", "m5dial-slot2-ringwarden-ota1-0x1E0000.bin",
      "RINGWARDEN", ["m5dial_ringwarden.bin"]),
-    ("0x220000", "m5dial-slot3-signal-hunter-ota2-0x220000.bin",
+    ("0x2A0000", "m5dial-slot3-signal-hunter-ota2-0x2A0000.bin",
      "SIGNAL HUNTER (SIM only)", ["m5dial_signal_hunter.bin"]),
-    ("0x2E0000", "m5dial-slot4-vaultbreaker-ota3-0x2E0000.bin",
+    ("0x360000", "m5dial-slot4-vaultbreaker-ota3-0x360000.bin",
      "VAULTBREAKER", ["m5dial_vaultbreaker.bin"]),
-    ("0x3A0000", "m5dial-slot5-ringbreak-ota4-0x3A0000.bin",
+    ("0x420000", "m5dial-slot5-ringbreak-ota4-0x420000.bin",
      "RINGBREAK", ["m5dial_ringbreak.bin"]),
-    ("0x460000", "m5dial-slot6-tubefall-ota5-0x460000.bin",
+    ("0x4E0000", "m5dial-slot6-tubefall-ota5-0x4E0000.bin",
      "TUBEFALL", ["m5dial_tubefall.bin"]),
-    ("0x520000", "m5dial-slot7-spaghetti-smith-ota6-0x520000.bin",
+    ("0x5A0000", "m5dial-slot7-spaghetti-smith-ota6-0x5A0000.bin",
      "SPAGHETTI SMITH", ["m5dial_spaghetti.bin"]),
-    ("0x5E0000", "m5dial-slot8-grand-theft-dial-ota7-0x5E0000.bin",
+    ("0x660000", "m5dial-slot8-grand-theft-dial-ota7-0x660000.bin",
      "GRAND THEFT DIAL", ["m5dial_gta7.bin"]),
 ]
 

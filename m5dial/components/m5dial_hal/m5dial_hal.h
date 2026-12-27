@@ -65,6 +65,49 @@ void m5_buzzer_set(int freq_hz);
 // frames) so SFX win over music on the single piezo.
 int m5_audio_write(const int16_t *stereo, int frames);
 uint32_t m5_audio_underruns(void);
+void m5_audio_stats(uint32_t *ticks, uint32_t *gated, uint32_t *under,
+                    int *peak_dev, uint32_t *buzz_on, uint32_t *buzz_drop);
+
+// ---- calibration (NVS "m5_cal", shared launcher+games) ----
+typedef struct {
+    int enc_dir;       // +1 CW positive, -1 flipped
+    int enc_gain_pct;  // game sensitivity 50..200 (menus bypass: 1 detent=1 step)
+    int detents_rev;   // measured physical detents/rev (16 default)
+    int touch_swap, touch_inv_x, touch_inv_y;
+    int touch_x0, touch_x1, touch_y0, touch_y1; // raw panel range -> 0..239
+    int rotation;      // 0..3 MADCTL rotation
+    int color_bgr;     // 1 BGR (default), 0 RGB
+    int bright_pct;    // brightness trim 20..100
+    int buzzer_vol_pct;// 0..100
+    int enc_base_pct;  // game base step/click 100..300 (175 default)
+    int touch_sens;    // 0 low 1 med 2 high (poll/latch)
+} m5_cal_t;
+const m5_cal_t *m5_cal_get(void);      // loads NVS once (defaults if absent)
+void m5_cal_apply(const m5_cal_t *cal);// live-apply (display/buzzer/encoder/touch)
+void m5_cal_save(void);                // persist current to NVS m5_cal
+void m5_cal_reset_defaults(void);      // defaults + save + apply
+void m5_lcd_apply_cal(void);           // re-send MADCTL/brightness from cal
+
+// Hold physical button 5s -> reboot to launcher (all games, via kc polls).
+// Progress 0..1 for ring/countdown UI; beeps each second, cancel on release.
+float m5_exit_hold_progress(void);
+void m5_exit_to_launcher(void); // set boot factory + restart
+// Boot policy: factory launcher is home. Games mark valid + re-arm
+// factory as next boot (called from kc_encoder_init, all apps), so a
+// reset/power-cycle always lands in the launcher.
+void m5_boot_arm_launcher(void);
+bool m5_running_is_game(void); // running partition != factory
+bool m5_button_raw_down(void); // unsuppressed GPIO42 (exit/settings)
+// In-game gear/settings overlay, composited by HAL into every pushed
+// frame (games only; launcher draws its own gear/settings).
+bool m5_settings_is_open(void);
+void m5_settings_open_overlay(void);
+void m5_settings_encoder(int detents);
+bool m5_settings_touch(int px, int py); // physical 240 coords
+void m5_settings_button_poll(void);
+// SIM console helpers (serial playtest injection, see m5dial_hal.c)
+void m5_sim_button(int ms);
+bool m5_sim_button_down(void);
 
 // BM8563 RTC @0x51 (optional). Returns false if no ACK / bad BCD.
 typedef struct {

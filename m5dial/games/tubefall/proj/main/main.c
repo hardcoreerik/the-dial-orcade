@@ -45,6 +45,16 @@ static uint16_t *g_fb;
 static uint16_t *bg_fb;
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -1299,13 +1309,13 @@ static void draw_hud(float t) {
     snprintf(buf, sizeof(buf), "%d", score);
     draw_text_c(180, 16, buf, 3, 255, 244, 210);
     snprintf(buf, sizeof(buf), "SECTOR %d  %dm", sector_no, (int)dist_m);
-    draw_text_c(180, 42, buf, 1, 190, 220, 245);
+    draw_text_c(180, 42, buf, 2, 190, 220, 245);
     if (combo >= 4) {
         snprintf(buf, sizeof(buf), "COMBO %d  x%.2f", combo, 1.0f + combo_level() * 0.25f);
-        draw_text_c(180, 54, buf, 1, 255, 214, 120);
+        draw_text_c(180, 54, buf, 2, 255, 214, 120);
     }
     snprintf(buf, sizeof(buf), "%d KM/H%s", (int)(speed_m * 3.6f), overdrive_t > 0 ? " OD" : "");
-    draw_text_c(180, 326, buf, 1, overdrive_t > 0 ? 255 : 170, overdrive_t > 0 ? 190 : 215, 235);
+    draw_text_c(180, 326, buf, 2, overdrive_t > 0 ? 255 : 170, overdrive_t > 0 ? 190 : 215, 235);
     { // next-gap guide arrow on rim (fair telegraph)
         ob_t *near = NULL; float bz = 60;
         for (int i = 0; i < MAX_OB; i++)
@@ -1329,23 +1339,23 @@ static void draw_hud(float t) {
              hf > 0.35f ? 110 : 255, hf > 0.35f ? 255 : 90, 140, 1.0f);
     arc_glow(CX, CY, 167, PI_F * 0.62f, PI_F * 0.62f + PI_F * 0.55f * hf,
              hf > 0.35f ? 110 : 255, hf > 0.35f ? 255 : 90, 140, 0.8f);
-    draw_text_c(46, 196, "HULL", 1, 170, 240, 200);
+    draw_text_c(46, 196, "HULL", 2, 170, 240, 200);
     float bf = boost_cd > 0 ? 1.0f - boost_cd / ((owned_mask & (1 << 4)) ? 2.4f : 4.0f) : 1.0f;
     arc_glow(CX, CY, 172, -PI_F * 0.13f, -PI_F * 0.13f + PI_F * 0.55f * clampf(bf, 0, 1),
              90, 220, 255, boost_cd <= 0 ? 1.0f : 0.55f);
     arc_glow(CX, CY, 167, -PI_F * 0.13f, -PI_F * 0.13f + PI_F * 0.55f * clampf(bf, 0, 1),
              90, 220, 255, boost_cd <= 0 ? 0.8f : 0.45f);
-    draw_text_c(314, 196, "BOOST", 1, 150, 225, 255);
+    draw_text_c(314, 196, "BOOST", 2, 150, 225, 255);
     arc_glow(CX, CY, 164, PI_F * 0.30f, PI_F * 0.30f + PI_F * 0.34f * (brake_meter / 100.0f),
              190, 160, 255, brake_active ? 1.1f : 0.6f);
-    draw_text_c(96, 300, "BRAKE", 1, 205, 190, 255);
+    draw_text_c(96, 300, "BRAKE", 2, 205, 190, 255);
     // active powerup tags
     int tag_y = 62;
-    if (shield_t > 0) { draw_text_c(180, tag_y, "SHIELD", 1, 140, 225, 255); tag_y += 12; }
-    if (ghost_t > 0) { draw_text_c(180, tag_y, "GHOST", 1, 210, 255, 245); tag_y += 12; }
-    if (slow_t > 0) { draw_text_c(180, tag_y, "SLOW-MO", 1, 200, 185, 255); tag_y += 12; }
-    if (magnet_t > 0) { draw_text_c(180, tag_y, "MAGNET", 1, 255, 230, 140); tag_y += 12; }
-    if (x2_t > 0) { draw_text_c(180, tag_y, "x2 SCORE", 1, 255, 200, 110); tag_y += 12; }
+    if (shield_t > 0) { draw_text_c(180, tag_y, "SHIELD", 2, 140, 225, 255); tag_y += 12; }
+    if (ghost_t > 0) { draw_text_c(180, tag_y, "GHOST", 2, 210, 255, 245); tag_y += 12; }
+    if (slow_t > 0) { draw_text_c(180, tag_y, "SLOW-MO", 2, 200, 185, 255); tag_y += 12; }
+    if (magnet_t > 0) { draw_text_c(180, tag_y, "MAGNET", 2, 255, 230, 140); tag_y += 12; }
+    if (x2_t > 0) { draw_text_c(180, tag_y, "x2 SCORE", 2, 255, 200, 110); tag_y += 12; }
     if (banner_t > 0) {
         float f = clampf(banner_t, 0, 1);
         draw_text_c(180, 92, banner, 2, (int)(255 * f), (int)(238 * f), (int)(190 * f));
@@ -1438,7 +1448,7 @@ static void draw_settings(void) {
     rect(253, 218, 2, 30, C(255, 205, 100));
     draw_text_c(180, 223, "LAUNCHER", 3, 255, 232, 180);
     draw_text_c(180, 260, "CLOSE", 3, 255, 224, 120);
-    draw_text_c(180, 290, "KNOB = VOLUME", 1, 180, 190, 210);
+    draw_text_c(180, 290, "KNOB = VOLUME", 2, 180, 190, 210);
 }
 static void render_ui(float t) {
     char buf[64];
@@ -1452,13 +1462,13 @@ static void render_ui(float t) {
         panel(56, 230, 248, 92);
         snprintf(buf, sizeof(buf), "SECTOR %d/%d %s", level + 1, unlocked_levels, L->name);
         draw_text_c(180, 240, buf, 2, 240, 240, 220);
-        draw_text_c(180, 262, "KNOB PICKS SECTOR", 1, 170, 200, 230);
+        draw_text_c(180, 262, "KNOB PICKS SECTOR", 2, 170, 200, 230);
         snprintf(buf, sizeof(buf), "HI %d  BANK %d PTS", hi_score, bank_points);
         draw_text_c(180, 278, buf, 2, 255, 220, 130);
         { int owned_ct = 0; for (int i = 0; i < 8; i++) owned_ct += (owned_mask >> i) & 1;
           static const char *skin_names[4] = {"STOCK", "CRIMSON", "SOLAR", "VOID"};
           snprintf(buf, sizeof(buf), "UNLOCKS %d/8  SHIP %s", owned_ct, skin_names[skin_sel & 3]);
-          draw_text_c(180, 124, buf, 1, 170, 225, 245);
+          draw_text_c(180, 124, buf, 2, 170, 225, 245);
           for (int i = 0; i < 6; i++) {
               float dx = 180 + (i - 2.5f) * 22;
               if (i < unlocked_levels)
@@ -1466,7 +1476,7 @@ static void render_ui(float t) {
               else ring_glow(dx, 140, 4, 1.6f, 120, 135, 160, 0.7f);
           } }
         if ((int)(t * 1.6f) & 1) draw_text_c(180, 300, "TAP TO FLY", 2, 255, 240, 170);
-        draw_text_c(180, 214, "TAP LOW = UNLOCKS", 1, 200, 220, 255);
+        draw_text_c(180, 214, "TAP LOW = UNLOCKS", 2, 200, 220, 255);
         if (new_unlock_flag) draw_text_c(180, 196, "NEW UNLOCK READY!", 2, 140, 255, 180);
     } else if (state == ST_HOWTO) {
         panel(34, 46, 292, 268);
@@ -1475,9 +1485,9 @@ static void render_ui(float t) {
         draw_text_c(180, 120, "THREAD THE GAP ARC", 2, 180, 255, 200);
         draw_text_c(180, 144, "TAP = BOOST + PHASE", 2, 150, 230, 255);
         draw_text_c(180, 168, "HOLD = BRAKE SLOW-MO", 2, 210, 195, 255);
-        draw_text_c(180, 192, "B = NOVA BOMB CLEARS TUBE", 1, 255, 170, 140);
-        draw_text_c(180, 212, "COMBO + NEAR MISS = BONUS", 1, 255, 205, 150);
-        draw_text_c(180, 240, "GEAR = SETTINGS", 1, 180, 205, 235);
+        draw_text_c(180, 192, "B = NOVA BOMB CLEARS TUBE", 2, 255, 170, 140);
+        draw_text_c(180, 212, "COMBO + NEAR MISS = BONUS", 2, 255, 205, 150);
+        draw_text_c(180, 240, "GEAR = SETTINGS", 2, 180, 205, 235);
         if ((int)(t * 1.6f) & 1) draw_text_c(180, 272, "TAP TO LAUNCH", 3, 255, 240, 170);
     } else if (state == ST_INTRO) {
         panel(44, 104, 272, 140);
@@ -1486,7 +1496,7 @@ static void render_ui(float t) {
         draw_text_c(180, 152, L->name, 3, 255, 244, 215);
         snprintf(buf, sizeof(buf), "%dm  SPEED %d", (int)L->length, (int)L->speed);
         draw_text_c(180, 186, buf, 2, 200, 228, 250);
-        draw_text_c(180, 212, L->tip, 1, 255, 220, 160);
+        draw_text_c(180, 212, L->tip, 2, 255, 220, 160);
     } else if (state == ST_PLAY) {
         draw_hud(t);
     } else if (state == ST_OVER) {
@@ -1502,7 +1512,7 @@ static void render_ui(float t) {
         draw_text_c(180, 216, buf, 2, 150, 255, 190);
         if (new_unlock_flag) draw_text_c(180, 240, "NEW UNLOCK READY!", 2, 140, 255, 180);
         if (state_t > 1.0f && ((int)(t * 1.6f) & 1))
-            draw_text_c(180, 262, "TAP RETRY - LOW = TITLE", 1, 220, 245, 255);
+            draw_text_c(180, 262, "TAP RETRY - LOW = TITLE", 2, 220, 245, 255);
     } else if (state == ST_CLEAR) {
         panel(40, 84, 280, 192);
         draw_text_c(180, 100, "SECTOR CLEAR!", 3, 150, 255, 190);
@@ -1537,7 +1547,7 @@ static void render_ui(float t) {
             draw_text(316 - text_w(buf, 2), y, buf, 2,
                       owned ? 140 : can ? 150 : 255, owned ? 255 : can ? 255 : 170, 170);
         }
-        draw_text_c(180, 308, "KNOB PICK - TAP BUY/EQUIP", 1, 190, 218, 245);
+        draw_text_c(180, 308, "KNOB PICK - TAP BUY/EQUIP", 2, 190, 218, 245);
     }
     if (!settings_open) draw_gear(316, 46);
     if (settings_open) draw_settings();

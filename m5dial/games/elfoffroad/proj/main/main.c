@@ -55,6 +55,22 @@ static uint16_t *fb[2];
 
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    if (r < 0) r = 0;
+    if (g < 0) g = 0;
+    if (b < 0) b = 0;
     return swap16((uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)));
 }
 
@@ -282,9 +298,9 @@ static void encoder_init(void) {
 // (D minor, Dm-Bb-F-C-Dm-Bb-Gm-A; see SOUND-SPEC.md) + procedural SFX.
 // 24000 Hz mono synth, 2x upsampled to 48kHz stereo I2S1 (vendor board config). No samples.
 // Tuning knobs (one-constant changes):
-#define AUD_MASTER_VOL   0.98f   // master ceiling into soft clip
-#define AUD_MUSIC_VOL    0.80f   // music bus
-#define AUD_ENGINE_VOL   0.40f   // engine bus (pitch carries it)
+#define AUD_MASTER_VOL   0.85f   // piezo: headroom, no solid buzz   // master ceiling into soft clip
+#define AUD_MUSIC_VOL    0.62f   // piezo single voice: melody first   // music bus
+#define AUD_ENGINE_VOL   0.14f   // piezo: engine is a gated putter, not a drone   // engine bus (pitch carries it)
 #define AUD_SFX_VOL      1.00f   // SFX bus
 #define AUD_BELLS_VOL    0.60f   // sleigh-bell arp layer
 #define AUD_TITLE_BPM    142.0f
@@ -665,7 +681,9 @@ static void audio_render(float *out, int n) {
         float eng_raw = osc_saw(eng_ph) * 0.55f + osc_tri(eng_ph) * 0.45f
                       + 0.30f * sinf(eng_ph * 12.56637f);
         eng_lp += 0.16f * (eng_raw - eng_lp);
-        float putter = 0.72f + 0.28f * sinf(eng_put_ph * 6.28318f);
+        // gated putter: pulses only, silence between (piezo drone fix)
+        float put_raw = sinf(eng_put_ph * 6.28318f);
+        float putter = put_raw > 0.25f ? (put_raw - 0.25f) * 1.33f : 0.0f;
         float engine = eng_lp * putter * eng_gain * AUD_ENGINE_VOL
                      * (1.0f - 0.30f * duck_env);
         if (aud_boosting) engine += hp * 0.05f * eng_gain; // boost hiss edge
@@ -1341,7 +1359,7 @@ static void render_scene(float t) {
                 if (gh > 10) {
                     ellipse(p->x1, p->y1 - gh/3, gh/2, gh/3, C(190,225,255));
                     ellipse(p->x1, p->y1 - gh*2/3, gh/4, gh/4, C(230,245,255));
-                    if (gh > 44) draw_text_c(p->x1, p->y1 - gh - 14, "GHOST", 1, C(210,240,255));
+                    if (gh > 44) draw_text_c(p->x1, p->y1 - gh - 14, "GHOST", 2, C(210,240,255));
                 }
             }
         }
@@ -1462,12 +1480,12 @@ static void draw_hud(float t) {
     // speed number right
     snprintf(buf, sizeof(buf), "%d", (int)(pct * 124));
     draw_text(292, 158, buf, 3, C(255, 255, 255));
-    draw_text(298, 182, "KMH", 1, C(200, 230, 200));
+    draw_text(298, 182, "KMH", 2, C(200, 230, 200));
     // combo / score / status (improvements 3,4,6)
     if (combo > 1) { snprintf(buf,sizeof(buf),"COMBO X%d",combo); draw_text_c(180,58,buf,2,C(255,210,80)); }
-    snprintf(buf,sizeof(buf),"%d PTS",score_pts); draw_text_c(180,76,buf,1,C(220,245,220));
-    if (shield_on) draw_text_c(66,104,"SHIELD",1,C(120,255,170));
-    if (magnet_t > 0) draw_text_c(294,104,"MAGNET",1,C(140,210,255));
+    snprintf(buf,sizeof(buf),"%d PTS",score_pts); draw_text_c(180,76,buf, 2,C(220,245,220));
+    if (shield_on) draw_text_c(66,104,"SHIELD", 2,C(120,255,170));
+    if (magnet_t > 0) draw_text_c(294,104,"MAGNET", 2,C(140,210,255));
     if (banner_t > 0) { panel(72,96,216,42); draw_text_c(180,108,banner_text,2,C(255,230,120)); }
     // drift pill center-bottom
     ellipse(180, 318, 38, 17, drift_charge > 0.05f ? C(120,70,180) : C(30,30,36));
@@ -1506,7 +1524,7 @@ static void draw_overlays(float t) {
           if (bm > 0) { snprintf(buf,sizeof(buf),"TRAIL BEST %d:%02d.%d",bm/60000,(bm/1000)%60,(bm/100)%10); draw_text_c(180,274,buf,2,C(255,224,130)); }
           else draw_text_c(180,274,"NO TRAIL BEST YET",2,C(255,224,130)); }
         snprintf(buf,sizeof(buf),"LV %d  XP %d  CONES %d",1+xp_total/500,xp_total,total_cones_life);
-        draw_text_c(180, 296, buf, 1, C(210, 235, 210));
+        draw_text_c(180, 296, buf, 2, C(210, 235, 210));
         draw_text_c(180, 314, "BRK LEFT  DRF CENTER  BST RIGHT", 1, C(210, 235, 210));
         draw_text_c(180, 330, "GEAR SETTINGS  HOLD TOP AUDIO", 1, C(210, 235, 210));
     } else if (state == ST_COUNTDOWN) {
@@ -1539,7 +1557,7 @@ static void draw_overlays(float t) {
             draw_text_c(180, 206, buf, 2, C(170, 240, 180));
         }
         snprintf(buf,sizeof(buf),"%d PTS  NEAR %d  COMBO %d",score_pts,near_misses,combo_best);
-        draw_text_c(180, 228, buf, 1, C(220,245,220));
+        draw_text_c(180, 228, buf, 2, C(220,245,220));
         if (((int)(t * 1.6f)) & 1)
             draw_text_c(180, 244, "TAP RACE - KNOB TRAIL", 2, C(255, 255, 255));
     }

@@ -52,6 +52,16 @@ static uint16_t *g_fb;
 static uint16_t *bg_fb;
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -789,7 +799,7 @@ static void draw_dial(float t) {
             char buf[4]; snprintf(buf, sizeof(buf), "%d", n);
             float nx = dcx + 124 * ca, ny = cy + 124 * sa;
             // keep numerals upright, centered on ring (inside ticks)
-            draw_text_c((int)nx, (int)ny - 4, buf, 1, 245, 232, 200);
+            draw_text_c((int)nx, (int)ny - 4, buf, 2, 245, 232, 200);
         }
     }
     // per-vault accent ring + laser grid on high-security vaults
@@ -844,7 +854,7 @@ static void draw_dial(float t) {
             add_px(x, (int)y, 120, 255, 190);
             add_px(x, (int)y + 1, 60, 170, 120);
         }
-        draw_text_c(180, 296, "STETHOSCOPE", 1, 140, 255, 200);
+        draw_text_c(180, 296, "STETHOSCOPE", 2, 140, 255, 200);
         rect(110, 306, 140, 6, C(30, 50, 44));
         rect(110, 306, (int)(140 * clampf(1.0f - dist / 30.0f, 0, 1)), 6, C(120, 255, 190));
     }
@@ -859,9 +869,9 @@ static void draw_tools(void) {
         disc(x, y, 21, tools[i] > 0 ? C(24, 34, 52) : C(22, 22, 26));
         ring_glow(x, y, 21, 3, active ? 120 : 210, active ? 255 : 180, active ? 170 : 90,
                   tools[i] > 0 ? 0.9f : 0.25f);
-        draw_text_c(x, y - 8, names[i], 1, tools[i] > 0 ? 240 : 110, tools[i] > 0 ? 232 : 110, 200);
+        draw_text_c(x, y - 8, names[i], 2, tools[i] > 0 ? 240 : 110, tools[i] > 0 ? 232 : 110, 200);
         char buf[4]; snprintf(buf, sizeof(buf), "x%d", tools[i]);
-        draw_text_c(x, y + 3, buf, 1, 255, 214, 120);
+        draw_text_c(x, y + 3, buf, 2, 255, 214, 120);
     }
 }
 static void draw_hud(float t) {
@@ -887,11 +897,10 @@ static void draw_hud(float t) {
         float gf = clampf(guard / 100.0f, 0, 1);
         arc_glow(CX, CY, 171, -PI_F * 0.26f, -PI_F * 0.26f + PI_F * 0.5f * gf,
                  255, (int)(190 - 130 * gf), 60, 0.95f);
-        draw_text_c(52, 214, "TIME", 1, 160, 230, 200);
-        draw_text_c(308, 214, guard > 70 ? "HUNTING" : (patrol_t > 12 && patrol_t < 15.5f) ? "SWEEP!" : guard > 35 ? "ALERT" : "GUARD",
-                    1, 255, guard > 70 ? 90 : 180, 120);
+        draw_text_c(52, 214, "TIME", 2, 160, 230, 200);
+        draw_text_c(308, 214, guard > 70 ? "HUNTING" : (patrol_t > 12 && patrol_t < 15.5f) ? "SWEEP!" : guard > 35 ? "ALERT" : "GUARD", 2, 255, guard > 70 ? 90 : 180, 120);
         snprintf(buf, sizeof(buf), "%s", vaults[level].trait);
-        draw_text_c(180, 76, buf, 1, vaults[level].ar, vaults[level].ag, vaults[level].ab);
+        draw_text_c(180, 76, buf, 2, vaults[level].ar, vaults[level].ag, vaults[level].ab);
         snprintf(buf, sizeof(buf), "%d", (int)ceilf(time_left));
         draw_text_c(52, 226, buf, 2, 235, 250, 240);
         draw_tools();
@@ -902,7 +911,7 @@ static void draw_hud(float t) {
             char b2[8]; snprintf(b2, sizeof(b2), " %02d", combo[i]); strcat(hist, b2);
         }
         if (tumbler == 0) snprintf(hist, sizeof(hist), "PERFECT %d SLIP %d", run_perfect, run_slips);
-        draw_text_c(180, 322, hist, 1, 170, 200, 225);
+        draw_text_c(180, 322, hist, 2, 170, 200, 225);
     }
     snprintf(buf, sizeof(buf), "S%d BANK %d", score, bank);
     draw_text_c(180, 334, buf, 2, 255, 232, 180);
@@ -936,7 +945,7 @@ static void draw_settings(void) {
     rect(253, 218, 2, 30, C(255, 205, 100));
     draw_text_c(180, 223, "LAUNCHER", 3, 255, 232, 180);
     draw_text_c(180, 260, "CLOSE", 3, 255, 224, 120);
-    draw_text_c(180, 290, "KNOB = VOLUME", 1, 180, 190, 210);
+    draw_text_c(180, 290, "KNOB = VOLUME", 2, 180, 190, 210);
 }
 static void render_scene(float t) {
     // bg_fb has the dial baked at home; when it moves (open/shake) start
@@ -976,10 +985,10 @@ static void render_ui(float t) {
         {
             char st[8] = "---"; for (int i = 0; i < star_of(level); i++) st[i] = '*';
             snprintf(buf, sizeof(buf), "$%d %s %s", vaults[level].loot, vaults[level].trait, st);
-            draw_text_c(180, 140, buf, 1, 255, 214, 120);
+            draw_text_c(180, 140, buf, 2, 255, 214, 120);
         }
         draw_text_c(180, 118, buf, 2, 210, 225, 245);
-        draw_text_c(180, 168, "KNOB PICKS VAULT", 1, 150, 170, 200);
+        draw_text_c(180, 168, "KNOB PICKS VAULT", 2, 150, 170, 200);
     } else if (state == ST_HOWTO) {
         panel(30, 52, 300, 256);
         draw_text_c(180, 64, "HOW TO CRACK", 3, 255, 232, 175);

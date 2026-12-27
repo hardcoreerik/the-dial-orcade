@@ -53,6 +53,16 @@ static uint16_t *g_fb;
 static uint16_t *bg_fb;
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -1837,8 +1847,8 @@ static void draw_hud(float t) {
         if (i < forkfuls_done) { disc(x, 340, 5.5f, C(255, 196, 84)); disc(x - 1.5f, 338, 2, C(255, 244, 210)); }
         else ring_glow(x, 340, 5.5f, 1.8f, 220, 200, 170, 0.55f);
     }
-    draw_text(24, 196, "MESS", 1, 255, 170, 140);
-    if (LV()->heat) draw_text(306, 196, "HEAT", 1, 255, 170, 110);
+    draw_text(24, 196, "MESS", 2, 255, 170, 140);
+    if (LV()->heat) draw_text(306, 196, "HEAT", 2, 255, 170, 110);
     if (rhythm > 0.05f) { rect(126, 306, 108, 5, C(44,28,22)); rect(126,306,(int)(108*rhythm),5,C(255,214,90)); text_s(180,296,"RHYTHM",1,255,230,160); }
     // bite meter + sweet-spot needle (twirl) / mouth meter (bite)
     if (phase == PH_TWIRL) {
@@ -1878,7 +1888,7 @@ static int64_t prof_now(void){ return esp_timer_get_time(); }
 #else
 static int64_t prof_now(void){ return 0; }
 #endif
-#define SCENE_W 144
+#define SCENE_W 120 // 28.8KB: fits heap beside face cache (144 failed -> 1.1s/frame rebake)
 static void render_scene(float t) {
     int64_t _p0 = prof_now();
     // baked static layer at 144 (bg+torso+table+plate), upscaled to 240 (heap).
@@ -1911,7 +1921,8 @@ static void render_scene(float t) {
             for (int x = 0; x < PW; x++) dst[x] = src[x * SCENE_W / PW];
         }
     } else {
-        bg_prerender(); draw_torso(t); draw_table_front(); draw_plate(t);
+        // alloc failed: cheap bands, NEVER rebake noise bg per frame (1.1s)
+        rect(0, 0, W, H, C(52, 26, 20)); draw_torso(t); draw_table_front(); draw_plate(t);
     }
     int64_t _p1 = prof_now(); prof_scene += (_p1-_p0)/1000.0f;
     float shx = shake_t > 0 ? (rndf() - 0.5f) * 7 * shake_t : 0;
@@ -1970,7 +1981,7 @@ static void draw_settings(void) {
     rect(105, 242, 150, 2, C(255, 196, 84));
     text_s(180, 219, "LAUNCHER", 3, 255, 226, 170);
     text_s(180, 256, "CLOSE", 3, 255, 224, 120);
-    draw_text_c(180, 288, "KNOB = VOLUME", 1, 220, 196, 160);
+    draw_text_c(180, 288, "KNOB = VOLUME", 2, 220, 196, 160);
 }
 static int unl_sel, unl_arm; static float unl_arm_t;
 static void draw_unlocks(float t) {
@@ -1978,7 +1989,7 @@ static void draw_unlocks(float t) {
     char buf[52];
     text_s(180, 40, "UNLOCKS", 3, 255, 224, 120);
     snprintf(buf, sizeof(buf), "BANK %d PTS  %d/%d OWNED", bank_points, unlocks_owned(), UN_COUNT);
-    draw_text_c(180, 68, buf, 1, 255, 236, 200);
+    draw_text_c(180, 68, buf, 2, 255, 236, 200);
     for (int row = 0; row < 7; row++) {
         int idx = unl_sel - 3 + row;
         if (idx < 0 || idx >= UN_COUNT) continue;
@@ -1994,7 +2005,7 @@ static void draw_unlocks(float t) {
             const char *st = "OWNED";
             if (idx == UN_PESTO) st = sauce_skin == 1 ? "EQUIPPED" : "TAP EQUIP";
             if (idx == UN_ALFREDO) st = sauce_skin == 2 ? "EQUIPPED" : "TAP EQUIP";
-            draw_text_c(268, y + 2, st, 1, 150, 240, 160);
+            draw_text_c(268, y + 2, st, 2, 150, 240, 160);
         } else {
             snprintf(buf, sizeof(buf), "%d", UN_COST[idx]);
             draw_text_c(268, y + 2, buf, 2, 255, afford ? 224 : 110, afford ? 120 : 110);
@@ -2013,18 +2024,18 @@ static void render_ui(float t) {
         panel(40, 44, 280, 272);
         text_s(180, 56, "HOW TO EAT", 3, 255, 232, 180);
         draw_text_c(180, 96, "1. TWIRL KNOB STEADY", 2, 255, 240, 210);
-        draw_text_c(180, 118, "TOO FAST OR FLIP = SLIP!", 1, 255, 200, 160);
+        draw_text_c(180, 118, "TOO FAST OR FLIP = SLIP!", 2, 255, 200, 160);
         draw_text_c(180, 140, "2. TAP TO LIFT FORK", 2, 255, 240, 210);
         draw_text_c(180, 162, "3. TAP AT WIDE OPEN", 2, 255, 240, 210);
-        draw_text_c(180, 184, "MISTIME = FACE SPLAT", 1, 255, 200, 160);
+        draw_text_c(180, 184, "MISTIME = FACE SPLAT", 2, 255, 200, 160);
         draw_text_c(180, 206, "ALIGN FORK TO MEATBALL", 2, 255, 240, 210);
-        draw_text_c(180, 228, "THEN TAP TO CATCH IT", 1, 255, 200, 160);
+        draw_text_c(180, 228, "THEN TAP TO CATCH IT", 2, 255, 200, 160);
         draw_text_c(180, 252, "CLEAR THE PLATE IN TIME", 2, 255, 240, 210);
         if ((int)(t * 1.6f) & 1) text_s(180, 284, "TAP TO START", 2, 255, 224, 120);
     } else if (state == ST_TITLE) {
         text_s(180, 30, "SPAGHETTI SMITH", 2, 255, 238, 180);
         { int rank = bank_points + hi_score; const char *rn = rank>12000?"NONNA LEGEND":rank>6000?"HEAD CHEF":rank>2500?"SOUS CHEF":rank>800?"LINE COOK":"DISHWASHER";
-          draw_text_c(180, 48, rn, 1, 255, 220, 150); }
+          draw_text_c(180, 48, rn, 2, 255, 220, 150); }
         snprintf(buf, sizeof(buf), "BANK %d  UNLOCKS %d/%d  HI %d",
                  bank_points, unlocks_owned(), UN_COUNT, hi_score);
         if (sel_level > 6) snprintf(buf, sizeof(buf), "< ENDLESS >");
@@ -2034,7 +2045,7 @@ static void render_ui(float t) {
         text_s(180, 321, buf, 2, 190, 255, 200);
         snprintf(buf, sizeof(buf), "BANK %d UNL %d/%d HI %d",
                  bank_points, unlocks_owned(), UN_COUNT, hi_score);
-        draw_text_c(180, 339, buf, 1, 255, 236, 196);
+        draw_text_c(180, 339, buf, 2, 255, 236, 196);
         // buttons row
         rect(44, 288, 92, 26, C(58, 34, 20));
         rect(44, 288, 92, 2, C(255, 196, 84));
@@ -2049,9 +2060,9 @@ static void render_ui(float t) {
         snprintf(buf, sizeof(buf), "LV%d %s", level, LV()->name);
         text_s(180, 108, buf, 3, 255, 232, 180);
         text_s(180, 140, LV()->dish, 2, 255, 214, 130);
-        draw_text_c(180, 168, LV()->desc, 1, 255, 236, 206);
+        draw_text_c(180, 168, LV()->desc, 2, 255, 236, 206);
         snprintf(buf, sizeof(buf), "%d FORKFULS  %d SEC", forkfuls_target, (int)plate_time_max);
-        draw_text_c(180, 190, buf, 1, 220, 240, 200);
+        draw_text_c(180, 190, buf, 2, 220, 240, 200);
         if (plate_modifier()) text_s(180, 206, modifier_name(), 2, 255, 190, 110);
     } else if (state == ST_PLAY) {
         draw_hud(t);
@@ -2063,10 +2074,10 @@ static void render_ui(float t) {
         snprintf(buf, sizeof(buf), "LV%d  COMBO BEST %d", level, combo_best);
         draw_text_c(180, 170, buf, 2, 255, 226, 190);
         snprintf(buf, sizeof(buf), "+%d BANKED  BANK %d", score, bank_points);
-        draw_text_c(180, 196, buf, 1, 255, 224, 150);
+        draw_text_c(180, 196, buf, 2, 255, 224, 150);
         int nc = next_unlock_cost();
         if (nc >= 0 && bank_points >= nc)
-            draw_text_c(180, 212, "NEW UNLOCK AVAILABLE!", 1, 150, 255, 170);
+            draw_text_c(180, 212, "NEW UNLOCK AVAILABLE!", 2, 150, 255, 170);
         snprintf(buf, sizeof(buf), "HI %d", hi_score);
         draw_text_c(180, 226, buf, 2, 255, 214, 90);
         if (state_t > 1.2f && ((int)(t * 1.6f) & 1))
@@ -2471,8 +2482,14 @@ void app_main(void) {
         nvs_flash_erase(); nvs_flash_init();
     }
     load_nvs();
-    bg_fb = NULL; // bg baked into 144 scene, no separate bg buffer
+    bg_fb = NULL; // bg baked into scene layer, no separate bg buffer
     alloc_fbs();
+#ifndef SPAGHETTI_HOST
+    scene_fb = heap_caps_malloc(SCENE_W * SCENE_W * 2, MALLOC_CAP_INTERNAL);
+    printf("SCENE fb=%p %dx%d heap_int_free=%u largest=%u\n", scene_fb, SCENE_W, SCENE_W,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+#endif
     m5_lcd_init(); m5_set_brightness(bright_pct);
     // splash first paint (<0.5s): title follows after 1 face frame,
     // remaining 13 frames bake in background task during title attract

@@ -53,6 +53,16 @@ static uint16_t *g_fb;
 static uint16_t *bg_fb;
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -2001,7 +2011,7 @@ static void render_world(float t) {
         for (int i = -3; i <= 3; i++)
             obox(roadblock_x + i * 16, roadblock_y, 0, 9, 9, 15, 0, 245, 120, 35, 420);
         float sx, sy; float d = proj(roadblock_x, roadblock_y, 42, &sx, &sy);
-        if (d > 24 && sx > 30 && sx < 330) draw_text_c((int)sx, (int)sy, "ROADBLOCK", 1, 255, 190, 110);
+        if (d > 24 && sx > 30 && sx < 330) draw_text_c((int)sx, (int)sy, "ROADBLOCK", 2, 255, 190, 110);
     }
     // mission beacon (beam + ring)
     if (mission != M_NONE && state == ST_PLAY) {
@@ -2137,7 +2147,7 @@ static void draw_minimap(float t) {
     float xs[3] = { cx + fx * 8, cx - fy * 5 - fx * 4, cx + fy * 5 - fx * 4 };
     float ys[3] = { cy + fy * 8, cy + fx * 5 - fy * 4, cy - fx * 5 - fy * 4 };
     poly_fill(xs, ys, 3, C(255, 255, 255));
-    disc(cx, cy - r + 9, 8, C(14, 18, 30)); draw_text_c(cx, cy - r + 3, "N", 1, 255, 240, 200);
+    disc(cx, cy - r + 9, 8, C(14, 18, 30)); draw_text_c(cx, cy - r + 3, "N", 2, 255, 240, 200);
 }
 static void draw_hud(float t) {
     char buf[56];
@@ -2172,11 +2182,11 @@ static void draw_hud(float t) {
     }
     // radio station (tap top to cycle)
     snprintf(buf, sizeof(buf), "%s", STATION_NAMES[aud_station & 3]);
-    draw_text_c(180, 66, buf, 1, 170, 225, 255);
+    draw_text_c(180, 66, buf, 2, 170, 225, 255);
     // district + clock-ish day icon
     snprintf(buf, sizeof(buf), "%s%s", DISTRICT_NAMES[district_at(px_, py_)],
              rain_amt > 0.4f ? "  RAIN" : night_k > 0.6f ? "  NIGHT" : "");
-    draw_text_c(180, 80, buf, 1, 230, 235, 245);
+    draw_text_c(180, 80, buf, 2, 230, 235, 245);
     // speedo arc bottom right
     {
         int cx = 282, cy = 282, r = 36;
@@ -2189,13 +2199,13 @@ static void draw_hud(float t) {
                      nitro_t > 0 ? 90 : 255, nitro_t > 0 ? 200 : 170, 60, 1.0f);
         snprintf(buf, sizeof(buf), "%d", (int)(spd * 0.42f));
         text_s(cx, cy - 12, buf, 3, 255, 244, 220);
-        draw_text_c(cx, cy + 12, "MPH", 1, 200, 215, 235);
+        draw_text_c(cx, cy + 12, "MPH", 2, 200, 215, 235);
     }
     // damage bar bottom left-center
     rect(118, 330, 124, 9, C(30, 34, 48));
     rect(118, 330, (int)(124 * clampf(1.0f - damage / 100.0f, 0, 1)), 9,
          damage > 70 ? C(240, 70, 50) : C(90, 220, 130));
-    draw_text_c(180, 316, CARS[cur_car].name, 1, 225, 232, 245);
+    draw_text_c(180, 316, CARS[cur_car].name, 2, 225, 232, 245);
     // mission line bottom center
     if (mission != M_NONE) {
         float dx = mission_x - px_, dy = mission_y - py_;
@@ -2203,11 +2213,11 @@ static void draw_hud(float t) {
         snprintf(buf, sizeof(buf), "%s %dm %ds", M_NAMES[mission], dist / 4, (int)mission_t);
         text_s(180, 292, buf, 1, 255, 224, 130);
     } else if (mission_delay > 0) {
-        draw_text_c(180, 292, "FREE ROAM - JOB SOON", 1, 190, 210, 230);
+        draw_text_c(180, 292, "FREE ROAM - JOB SOON", 2, 190, 210, 230);
     }
     // gas/brake touch indicators
-    if (in_gas) { rect(326, 150, 12, 64, C(70, 230, 120)); draw_text_c(332, 222, "GAS", 1, 160, 255, 190); }
-    if (in_brake) { rect(22, 150, 12, 64, C(240, 80, 60)); draw_text_c(28, 222, "BRK", 1, 255, 170, 150); }
+    if (in_gas) { rect(326, 150, 12, 64, C(70, 230, 120)); draw_text_c(332, 222, "GAS", 2, 160, 255, 190); }
+    if (in_brake) { rect(22, 150, 12, 64, C(240, 80, 60)); draw_text_c(28, 222, "BRK", 2, 255, 170, 150); }
     if (in_hand || hand_pulse > 0) text_s(180, 104, "HANDBRAKE", 1, 255, 190, 110);
     if (busted_meter > 0.03f) {
         text_s(180, 126, "BUSTED...", 2, 255, 90, 70);
@@ -2219,7 +2229,7 @@ static void draw_hud(float t) {
         if (ftxt[i].life <= 0) continue;
         int sx = SX(ftxt[i].x), sy = SY(ftxt[i].y);
         if (sx < 30 || sx > 330 || sy < 20 || sy > 340) continue;
-        draw_text_c(sx, sy, ftxt[i].txt, 1, ftxt[i].r, ftxt[i].g, ftxt[i].b);
+        draw_text_c(sx, sy, ftxt[i].txt, 2, ftxt[i].r, ftxt[i].g, ftxt[i].b);
     }
     if (banner_t > 0) {
         rect(52, 108, 256, 28, C(16, 20, 34));
@@ -2253,7 +2263,7 @@ static void draw_settings(void) {
     rect(105, 240, 150, 2, C(60, 220, 255));
     text_s(180, 217, "LAUNCHER", 3, 255, 230, 240);
     text_s(180, 252, "CLOSE", 3, 190, 240, 255);
-    draw_text_c(180, 286, "KNOB = VOLUME", 1, 190, 205, 230);
+    draw_text_c(180, 286, "KNOB = VOLUME", 2, 190, 205, 230);
     draw_text_c(180, 302, "HOLD TOUCH AT BOOT = LAUNCHER", 1, 150, 170, 200);
 }
 static int gar_sel, gar_arm; static float gar_arm_t;
@@ -2263,7 +2273,7 @@ static void draw_garage(float t) {
     text_s(180, 36, "GARAGE", 3, 255, 220, 140);
     snprintf(buf, sizeof(buf), "CASH $%d  CARS %d/6  DISTRICTS %d/4",
              cash, cars_owned(), districts_open());
-    draw_text_c(180, 64, buf, 1, 220, 240, 220);
+    draw_text_c(180, 64, buf, 2, 220, 240, 220);
     for (int i = 0; i < 6; i++) {
         int y = 84 + i * 31;
         int sel = i == gar_sel;
@@ -2275,7 +2285,7 @@ static void draw_garage(float t) {
         rect(64, y + 6, 14, 9, C(28, 40, 58));
         snprintf(buf, sizeof(buf), "%s%s", sel ? "> " : "  ", CARS[i].name);
         draw_text(94, y + 2, buf, 2, owned ? 160 : 250, owned ? 255 : 240, owned ? 180 : 220);
-        if (owned) draw_text_c(272, y + 4, i == sel_car ? "DRIVING" : "TAP DRIVE", 1, 150, 255, 180);
+        if (owned) draw_text_c(272, y + 4, i == sel_car ? "DRIVING" : "TAP DRIVE", 2, 150, 255, 180);
         else {
             snprintf(buf, sizeof(buf), "$%d", CARS[i].cost);
             draw_text_c(272, y + 2, buf, 2, 255, cash >= CARS[i].cost ? 224 : 110, 120);
@@ -2287,20 +2297,20 @@ static void draw_garage(float t) {
         float vals[4] = {sc2->top / 360.0f, sc2->accel / 280.0f, sc2->grip / 9.0f, sc2->armor / 2.4f};
         for (int i2 = 0; i2 < 4; i2++) {
             int bx2 = 62 + i2 * 66;
-            draw_text_c(bx2 + 24, 264, labs[i2], 1, 200, 220, 240);
+            draw_text_c(bx2 + 24, 264, labs[i2], 2, 200, 220, 240);
             rect(bx2, 276, 48, 6, C(48, 54, 76));
             rect(bx2, 276, (int)(48 * clampf(vals[i2], 0, 1)), 6, C(90, 230, 170));
         }
     }
     snprintf(buf, sizeof(buf), "PAINT: %s (TAP HERE)", PAINT_NAMES[paint_idx % 8]);
-    draw_text_c(180, 284, buf, 1, 255, 200, 230);
+    draw_text_c(180, 284, buf, 2, 255, 200, 230);
     if (!east_unlocked()) {
         snprintf(buf, sizeof(buf), "NEON EAST AT $%d EARNED (%d)", EAST_UNLOCK_EARN, total_earned);
-        draw_text_c(180, 296, buf, 1, 170, 200, 240);
+        draw_text_c(180, 296, buf, 2, 170, 200, 240);
     } else if (!air_unlocked()) {
         snprintf(buf, sizeof(buf), "AIRPORT AT $%d EARNED (%d)", AIR_UNLOCK_EARN, total_earned);
-        draw_text_c(180, 296, buf, 1, 170, 200, 240);
-    } else draw_text_c(180, 296, "ALL DISTRICTS OPEN", 1, 150, 255, 190);
+        draw_text_c(180, 296, buf, 2, 170, 200, 240);
+    } else draw_text_c(180, 296, "ALL DISTRICTS OPEN", 2, 150, 255, 190);
     if (gar_arm && t < gar_arm_t) text_s(180, 312, "TAP AGAIN TO BUY", 2, 255, 210, 110);
     else draw_text_c(180, 316, "KNOB SCROLL  TAP BUY/DRIVE  GEAR BACK", 1, 190, 205, 230);
 }
@@ -2312,14 +2322,14 @@ static void render_ui(float t) {
         panel(38, 34, 284, 296);
         text_s(180, 46, "HOW TO DRIVE", 3, 255, 232, 190);
         draw_text_c(180, 84, "KNOB = STEER", 2, 255, 244, 220);
-        draw_text_c(180, 106, "SPIN FASTER = SHARPER", 1, 200, 220, 245);
+        draw_text_c(180, 106, "SPIN FASTER = SHARPER", 2, 200, 220, 245);
         draw_text_c(180, 126, "HOLD RIGHT = GAS", 2, 150, 255, 180);
         draw_text_c(180, 148, "HOLD LEFT = BRAKE/REV", 2, 255, 180, 160);
         draw_text_c(180, 170, "CENTER = HANDBRAKE", 2, 255, 220, 150);
-        draw_text_c(180, 192, "STEER WHILE HELD = DRIFT", 1, 200, 220, 245);
+        draw_text_c(180, 192, "STEER WHILE HELD = DRIFT", 2, 200, 220, 245);
         draw_text_c(180, 212, "TAP TOP = RADIO", 2, 170, 225, 255);
         draw_text_c(180, 234, "STOP + CENTER TAP = SWAP CAR", 1, 220, 235, 220);
-        draw_text_c(180, 252, "FOLLOW GOLD BLIP FOR JOBS", 1, 255, 224, 150);
+        draw_text_c(180, 252, "FOLLOW GOLD BLIP FOR JOBS", 2, 255, 224, 150);
         draw_text_c(180, 268, "STARS = COPS. BRIBE/GARAGE CLEARS", 1, 255, 190, 170);
         if ((int)(t * 1.6f) & 1) text_s(180, 292, "TAP TO DRIVE", 2, 255, 230, 140);
     } else if (state == ST_TITLE) {
@@ -2330,11 +2340,11 @@ static void render_ui(float t) {
         text_s(180, 44, "GRAND THEFT", 3, 255, 240, 250);
         text_s(180, 68, "DIAL", 5, 255, 190, 220);
         draw_text_c(180, 118, "DIALAMI CITY", 2, 255, 190, 220);
-        draw_text_c(180, 134, "OPEN WORLD DIAL DRIVING", 1, 170, 225, 255);
+        draw_text_c(180, 134, "OPEN WORLD DIAL DRIVING", 2, 170, 225, 255);
         snprintf(buf, sizeof(buf), "CASH $%d  CARS %d/6  DISTRICTS %d/4  JOBS %d",
                  cash, cars_owned(), districts_open(), missions_done);
         rect(36, 150, 288, 22, C(16, 20, 36));
-        draw_text_c(180, 157, buf, 1, 190, 255, 205);
+        draw_text_c(180, 157, buf, 2, 190, 255, 205);
         rect(62, 238, 236, 32, C(16, 20, 36));
         text_s(180, 243, ((int)(t * 1.6f) & 1) ? "TAP TO DRIVE!" : "TWIST TO DRIVE!", 3, 255, 240, 170);
         rect(44, 284, 92, 28, C(24, 30, 52));
@@ -2344,7 +2354,7 @@ static void render_ui(float t) {
         rect(224, 284, 92, 2, C(60, 220, 255));
         text_s(270, 289, "GARAGE", 2, 255, 224, 150);
         snprintf(buf, sizeof(buf), "DRIVING: %s  %s", CARS[sel_car].name, PAINT_NAMES[paint_idx % 8]);
-        draw_text_c(180, 322, buf, 1, 220, 232, 248);
+        draw_text_c(180, 322, buf, 2, 220, 232, 248);
     } else if (state == ST_PLAY) {
         draw_hud(t);
     } else if (state == ST_OVER) {
@@ -2354,7 +2364,7 @@ static void render_ui(float t) {
         snprintf(buf, sizeof(buf), "CASH $%d", cash);
         text_s(180, 172, buf, 3, 255, 244, 214);
         snprintf(buf, sizeof(buf), "JOBS DONE %d  EARNED $%d", missions_done, total_earned);
-        draw_text_c(180, 204, buf, 1, 220, 232, 248);
+        draw_text_c(180, 204, buf, 2, 220, 232, 248);
         if (state_t > 1.2f && ((int)(t * 1.6f) & 1))
             text_s(180, 226, "TAP TO DRIVE AGAIN", 2, 255, 240, 200);
     }

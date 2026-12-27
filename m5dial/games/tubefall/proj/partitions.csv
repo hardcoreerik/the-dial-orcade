@@ -1,5 +1,5 @@
 # M5Dial partition table, 8MB flash (ESP32-S3FN8, no PSRAM).
-# factory 512KB = launcher; ota_0..7 each 768KB (0xC0000) game slots;
+# factory 1MB (WiFi launcher) = launcher; ota_0..7 each 768KB (0xC0000) game slots;
 # assets = remainder. App partitions 64KB aligned.
 # ota_0 ElfOffRoad, ota_1 RINGWARDEN, ota_2 SIGNAL HUNTER,
 # ota_3 VAULTBREAKER, ota_4 RINGBREAK, ota_5 TUBEFALL,
@@ -8,13 +8,16 @@
 nvs,        data, nvs,      0x9000,   0x6000,
 phy_init,   data, phy,      0xf000,   0x1000,
 otadata,    data, ota,      0x10000,  0x2000,
-factory,    app,  factory,  0x20000,  0x80000,
-ota_0,      app,  ota_0,    0xA0000,  0xC0000,
-ota_1,      app,  ota_1,    0x160000, 0xC0000,
-ota_2,      app,  ota_2,    0x220000, 0xC0000,
-ota_3,      app,  ota_3,    0x2E0000, 0xC0000,
-ota_4,      app,  ota_4,    0x3A0000, 0xC0000,
-ota_5,      app,  ota_5,    0x460000, 0xC0000,
-ota_6,      app,  ota_6,    0x520000, 0xC0000,
-ota_7,      app,  ota_7,    0x5E0000, 0xC0000,
-assets,     data, spiffs,   0x6A0000, 0x160000,
+factory,    app,  factory,  0x20000,  0x100000,
+ota_0,      app,  ota_0,    0x120000,  0xC0000,
+ota_1,      app,  ota_1,    0x1E0000, 0xC0000,
+ota_2,      app,  ota_2,    0x2A0000, 0xC0000,
+ota_3,      app,  ota_3,    0x360000, 0xC0000,
+ota_4,      app,  ota_4,    0x420000, 0xC0000,
+ota_5,      app,  ota_5,    0x4E0000, 0xC0000,
+ota_6,      app,  ota_6,    0x5A0000, 0xC0000,
+ota_7,      app,  ota_7,    0x660000, 0xC0000,
+assets,     data, spiffs,   0x720000,  0xE0000,
+
+
+

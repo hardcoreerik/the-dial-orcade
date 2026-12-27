@@ -73,9 +73,9 @@ Screenshots are 240×240 host renders of the actual game code.
   `m5knob`), separate from the knob build's namespaces.
 - **Slots** — launcher in the factory partition; each game is its
   own OTA app partition. The launcher validates a slot before
-  booting it and refuses empty/invalid slots. Holding the button
-  (or touch) ~600 ms at power-on in a game escapes back to the
-  factory launcher.
+  booting it and refuses empty/invalid slots. Games mark themselves
+  valid and re-arm the factory launcher as the next boot partition,
+  so any reset or power-cycle returns to the launcher.
 
 Layout:
 
@@ -113,31 +113,31 @@ Identical `partitions.csv` in every project.
 | nvs | 0x9000 | 0x6000 | settings + saves |
 | phy_init | 0xF000 | 0x1000 | RF calibration |
 | otadata | 0x10000 | 0x2000 | OTA boot selection |
-| factory | 0x20000 | 0x80000 (512 KB) | launcher |
-| ota_0 | 0xA0000 | 0xC0000 (768 KB) | ElfOffRoad |
-| ota_1 | 0x160000 | 0xC0000 (768 KB) | RINGWARDEN |
-| ota_2 | 0x220000 | 0xC0000 (768 KB) | SIGNAL HUNTER |
-| ota_3 | 0x2E0000 | 0xC0000 (768 KB) | VAULTBREAKER |
-| ota_4 | 0x3A0000 | 0xC0000 (768 KB) | RINGBREAK |
-| ota_5 | 0x460000 | 0xC0000 (768 KB) | TUBEFALL |
-| ota_6 | 0x520000 | 0xC0000 (768 KB) | SPAGHETTI SMITH |
-| ota_7 | 0x5E0000 | 0xC0000 (768 KB) | GRAND THEFT DIAL |
-| assets | 0x6A0000 | 0x160000 | remainder (unused) |
+| factory | 0x20000 | 0x100000 (1 MB) | launcher |
+| ota_0 | 0x120000 | 0xC0000 (768 KB) | ElfOffRoad |
+| ota_1 | 0x1E0000 | 0xC0000 (768 KB) | RINGWARDEN |
+| ota_2 | 0x2A0000 | 0xC0000 (768 KB) | SIGNAL HUNTER |
+| ota_3 | 0x360000 | 0xC0000 (768 KB) | VAULTBREAKER |
+| ota_4 | 0x420000 | 0xC0000 (768 KB) | RINGBREAK |
+| ota_5 | 0x4E0000 | 0xC0000 (768 KB) | TUBEFALL |
+| ota_6 | 0x5A0000 | 0xC0000 (768 KB) | SPAGHETTI SMITH |
+| ota_7 | 0x660000 | 0xC0000 (768 KB) | GRAND THEFT DIAL |
+| assets | 0x720000 | 0xE0000 | remainder (unused) |
 
 768 KB per game (vs 1.5 MB on the knob) and no PSRAM are the two
 big porting constraints. Current build sizes, all fitting:
 
 | App | Bin | Bytes |
 |---|---|---|
-| Launcher | `m5dial_launcher.bin` | 326,880 / 524,288 |
-| ElfOffRoad | `m5dial_elfoffroad.bin` | 337,232 / 786,432 |
-| RINGWARDEN | `m5dial_ringwarden.bin` | 370,816 / 786,432 |
-| SIGNAL HUNTER | `m5dial_signal_hunter.bin` | 324,304 / 786,432 |
-| VAULTBREAKER | `m5dial_vaultbreaker.bin` | 324,864 / 786,432 |
-| RINGBREAK | `m5dial_ringbreak.bin` | 377,744 / 786,432 |
-| TUBEFALL | `m5dial_tubefall.bin` | 361,776 / 786,432 |
-| SPAGHETTI SMITH | `m5dial_spaghetti.bin` | 412,272 / 786,432 |
-| GRAND THEFT DIAL | `m5dial_gta7.bin` | 409,392 / 786,432 |
+| Launcher | `m5dial_launcher.bin` | 884,624 / 1,048,576 |
+| ElfOffRoad | `m5dial_elfoffroad.bin` | 368,512 / 786,432 |
+| RINGWARDEN | `m5dial_ringwarden.bin` | 401,456 / 786,432 |
+| SIGNAL HUNTER | `m5dial_signal_hunter.bin` | 356,672 / 786,432 |
+| VAULTBREAKER | `m5dial_vaultbreaker.bin` | 356,096 / 786,432 |
+| RINGBREAK | `m5dial_ringbreak.bin` | 409,312 / 786,432 |
+| TUBEFALL | `m5dial_tubefall.bin` | 393,024 / 786,432 |
+| SPAGHETTI SMITH | `m5dial_spaghetti.bin` | 437,312 / 786,432 |
+| GRAND THEFT DIAL | `m5dial_gta7.bin` | 437,312 / 786,432 |
 
 ## Controls
 
@@ -234,14 +234,14 @@ Flash offsets (also the manual esptool layout):
 | 0x8000 | `m5dial-partition-table-0x8000.bin` | `partition_table/partition-table.bin` |
 | 0x10000 | `m5dial-ota-data-initial-0x10000.bin` | `ota_data_initial.bin` |
 | 0x20000 | `m5dial-launcher-factory-0x20000.bin` | `m5dial_launcher.bin` |
-| 0xA0000 | `m5dial-slot1-elfoffroad-ota0-0xA0000.bin` | `m5dial_elfoffroad.bin` |
-| 0x160000 | `m5dial-slot2-ringwarden-ota1-0x160000.bin` | `m5dial_ringwarden.bin` |
-| 0x220000 | `m5dial-slot3-signal-hunter-ota2-0x220000.bin` | `m5dial_signal_hunter.bin` |
-| 0x2E0000 | `m5dial-slot4-vaultbreaker-ota3-0x2E0000.bin` | `m5dial_vaultbreaker.bin` |
-| 0x3A0000 | `m5dial-slot5-ringbreak-ota4-0x3A0000.bin` | `m5dial_ringbreak.bin` |
-| 0x460000 | `m5dial-slot6-tubefall-ota5-0x460000.bin` | `m5dial_tubefall.bin` |
-| 0x520000 | `m5dial-slot7-spaghetti-smith-ota6-0x520000.bin` | `m5dial_spaghetti.bin` |
-| 0x5E0000 | `m5dial-slot8-grand-theft-dial-ota7-0x5E0000.bin` | `m5dial_gta7.bin` |
+| 0x120000 | `m5dial-slot1-elfoffroad-ota0-0x120000.bin` | `m5dial_elfoffroad.bin` |
+| 0x1E0000 | `m5dial-slot2-ringwarden-ota1-0x1E0000.bin` | `m5dial_ringwarden.bin` |
+| 0x2A0000 | `m5dial-slot3-signal-hunter-ota2-0x2A0000.bin` | `m5dial_signal_hunter.bin` |
+| 0x360000 | `m5dial-slot4-vaultbreaker-ota3-0x360000.bin` | `m5dial_vaultbreaker.bin` |
+| 0x420000 | `m5dial-slot5-ringbreak-ota4-0x420000.bin` | `m5dial_ringbreak.bin` |
+| 0x4E0000 | `m5dial-slot6-tubefall-ota5-0x4E0000.bin` | `m5dial_tubefall.bin` |
+| 0x5A0000 | `m5dial-slot7-spaghetti-smith-ota6-0x5A0000.bin` | `m5dial_spaghetti.bin` |
+| 0x660000 | `m5dial-slot8-grand-theft-dial-ota7-0x660000.bin` | `m5dial_gta7.bin` |
 
 Note the bootloader offset: **0x0** on ESP32-S3. The knob build's
 0x2000 bootloader offset does not apply here.
@@ -305,3 +305,33 @@ AGPL-3.0, same as the rest of THE DIAL ORCADE. See `../LICENSE`.
   (blackout reboot to launcher) when spinning the dial.
 - Launcher + all 8 games rebuilt, flashed and digest-verified
   on the bench M5Dial; all 8 slots valid, launcher menu 17 fps.
+
+
+## Exit/gear/boot + playtest pass (2026-12-26)
+
+- **Boot**: launcher is home. A game marks valid and re-arms factory
+  as next boot; reset/power-cycle always lands in the launcher.
+  Launcher auto-launch is session-only, never restored from NVS.
+- **Exit**: 5 s button hold in any game (rim progress ring +
+  countdown, beeps, release cancels), gear-tap settings LAUNCHER row,
+  or 1.2 s button hold opens settings (touch fallback). Centre-touch
+  hold is deliberately not an exit: it is brake/handbrake/nova.
+- **Gear/settings**: HAL composites a native-240 gear into every
+  game frame and owns the settings overlay (volume, brightness,
+  touch sensitivity, wheel gain/direction live; WiFi/calibrate reboot
+  into the launcher screens that own those stacks).
+- **Feel**: encoder base step 2.0x/detent slow, velocity curve to
+  ~11x fast spin (cap ~12x), menus 1 detent = 1 step.
+- **Graphics**: same procedural art as the knob build, scaled
+  360->240, now with a native-240 grade (+25% saturation, +6%
+  contrast in `C()`), minimum HUD text scale, and background dither
+  against 565 banding. Not regenerated art.
+- **Audio**: piezo single-voice budget in the HAL: silence is duty 0
+  (not a 40 kHz square), DC/low-drone high-pass, deadband gate,
+  soft-limited duty swing, buzzer notes rate-limited (~7/s) with
+  decay envelope and a 700 ms watchdog. ElfOffRoad engine is a
+  gated putter under the melody, not a continuous drone.
+- **SIM console**: serial playtest injection in every app
+  (`sim enc|touch|btn|gear|shot|state|exit`), used for the
+  scripted per-game playtest (fps, input response, gear/settings,
+  exit paths, screenshots).

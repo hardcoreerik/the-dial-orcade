@@ -1,17 +1,10 @@
-﻿# The Dial Orcade â€” M5Dial Port
-
-> **Update:** this file is the original porting record. The port has since
-> been flashed and measured (launcher menu 17 fps on hardware; per-game
-> fps TBD). Current status, build and flashing instructions live in
-> [README.md](README.md). The layout below now lives under `m5dial/` in
-> this repo on the `m5dial` branch.
-
+# The Dial Orcade — M5Dial Port
 
 Status: HAL + launcher built (m5dial_launcher.bin 326,880 B, fits
-512KB factory with 197,408 B / ~38% free), NOT flashed. Dev unit enumerated as COM33 on the bench PC (example only; port and MAC will differ on yours)
-(ESP32-S3, 8MB, MAC recorded on the bench unit only (not published)) untouched by this work.
+512KB factory with 197,408 B / ~38% free), NOT flashed. Device candidate COM33
+(ESP32-S3, 8MB, MAC e8:f6:0a:98:26:2c) untouched by this work.
 Branch plan: `m5dial` later; `main` (Guition knob) untouched.
-Source tree: originally a sibling working tree of `the-dial-orcade`;
+Source tree: `F:\Ai\dial-orcade-m5dial\` (sibling of `the-dial-orcade`,
 whose launcher source this was adapted from; build dirs and dated
 backup files were not copied, nothing was deleted anywhere).
 
@@ -69,7 +62,7 @@ Games reuse the same HAL: add `components/` to a game's
   fb[1] for double-buffer DMA overlap; if heap refuses, it runs
   single-buffer with `m5_lcd_wait()` before each render. Mode prints
   at boot and in STATS (`nfb=`). 3 buffers = 345,600 B is borderline
-  for S3 internal heap, so expect `nfb=1` is possible â€” that is a
+  for S3 internal heap, so expect `nfb=1` is possible — that is a
   supported mode, not an error.
 - **LCD push.** `m5_lcd_push()` is synchronous (shared HAL contract):
   CASET/RASET + full 115,200 B frame at 80MHz SPI (~11.5 ms wire),
@@ -79,7 +72,7 @@ Games reuse the same HAL: add `components/` to a game's
   Launcher uses async when nfb=2, sync when nfb=1.
   `m5_lcd_init(bright_pct)` and `m5_lcd_init()` (=100%) both compile. Fallback if 80MHz sparkles on a unit: lower
   `M5_LCD_SPI_HZ` (40MHz = ~23 ms/frame) or split into two 240x120
-  strips â€” noted in `m5dial_hal.c`.
+  strips — noted in `m5dial_hal.c`.
 - **Encoder.** GPIO ISR on both pins, x4 quadrature table, detent
   every 4 pulses, CW positive, EMA velocity. Bounce nets to zero by
   construction. Sign flip: `KC_ENC_DIR_SIGN` in `knob_controls.c`.
@@ -114,27 +107,20 @@ ota_0..7 0xA0000+ 0xC0000  768KB each (8 game slots)
 assets   0x6A0000 0x160000  1408KB remainder
 ```
 
-Games must fit 768KB (vs 1.5MB on the knob) â€” the big porting
+Games must fit 768KB (vs 1.5MB on the knob) — the big porting
 constraint after RAM. Launcher bin must fit factory 512KB.
 
 ## Build
 
 ESP-IDF 5.5.4 installed framework
-(installed ESP-IDF v5.5.4 framework; a bare v5.5.2 source tree is a
+(`C:\Espressif\frameworks\esp-idf-v5.5.4`; `F:\Ai\esp-idf-5.5.2` is a
 bare source tree without matching installed tools, and the knob's
-v6.1 preview env targets ESP32-S31 â€” 5.5.4 is the closest working
+v6.1 preview env targets ESP32-S31 — 5.5.4 is the closest working
 env; code uses only stable 5.5 APIs).
 
 ```
-cd m5dial\launcher\proj; idf.py -B build_m5dial set-target esp32s3; idf.py -B build_m5dial build
+powershell -File F:\Ai\dial-orcade-m5dial\launcher\build_m5dial.ps1
 # = export.bat + idf.py -B build_m5dial set-target esp32s3 + build
-
-> **Update:** this file is the original porting record. The port has since
-> been flashed and measured (launcher menu 17 fps on hardware; per-game
-> fps TBD). Current status, build and flashing instructions live in
-> [README.md](README.md). The layout below now lives under `m5dial/` in
-> this repo on the `m5dial` branch.
-
 ```
 
 Host screenshot: `gcc -O2 -DLAUNCHER_HOST main.c -lm` renders
@@ -153,7 +139,7 @@ Host screenshot: `gcc -O2 -DLAUNCHER_HOST main.c -lm` renders
 4. **Heap / nfb**: check boot log `nfb=` and `heap_int_free`.
    nfb=1 still works (serial render+push, lower fps).
 5. **Encoder direction**: CW must move selection right/next;
-   flip `KC_ENC_DIR_SIGN` if reversed. 16 detents/rev is coarse â€”
+   flip `KC_ENC_DIR_SIGN` if reversed. 16 detents/rev is coarse —
    fast spin streams multiple cards by design.
 6. **Audio tick cost**: 24 kHz esp_timer callback on the timer task;
    watch STATS fps/aud_under. If it starves, drop to 12 kHz tick

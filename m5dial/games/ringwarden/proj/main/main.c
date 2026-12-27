@@ -65,6 +65,16 @@ static uint16_t *g_fb;
 static uint16_t *bg_fb;
 static inline uint16_t swap16(uint16_t v) { return (v >> 8) | (v << 8); }
 static inline uint16_t C(int r, int g, int b) {
+    // M5Dial native-240 grade: +25% saturation, +6% contrast (GC9A01).
+    // Art was authored for the 360 knob panel and downscaled 2/3; the
+    // grade restores punch lost to downscale + 565 quantisation.
+    int avg = (r + g + b) / 3;
+    r = avg + (r - avg) * 5 / 4;
+    g = avg + (g - avg) * 5 / 4;
+    b = avg + (b - avg) * 5 / 4;
+    r = 128 + (r - 128) * 17 / 16;
+    g = 128 + (g - 128) * 17 / 16;
+    b = 128 + (b - 128) * 17 / 16;
     if (r > 255) r = 255;
     if (g > 255) g = 255;
     if (b > 255) b = 255;
@@ -1457,7 +1467,7 @@ static void render_scene(float t) {
         float bob = sinf(t * 6 + i) * 2;
         ring_glow(x, y + bob, 11, 4, 120, 255, 170, 0.9f);
         disc(x, y + bob, 8, C(14, 70, 44));
-        draw_text_c((int)x, (int)(y + bob) - 4, pu_label(powerups[i].type), 1, 170, 255, 200);
+        draw_text_c((int)x, (int)(y + bob) - 4, pu_label(powerups[i].type), 2, 170, 255, 200);
     }
     for (int i = 0; i < MAX_EN; i++) if (enemies[i].alive) draw_enemy(&enemies[i], t);
     // bullets: glow streaks
@@ -1529,9 +1539,9 @@ static void draw_hud(float t) {
              health > 30 ? 80 : 255, health > 30 ? 255 : 70, 140, 0.95f);
     arc_glow(CX, CY, 170, -PI_F * 0.28f, -PI_F * 0.28f + PI_F * 0.56f * (bombs / 5.0f),
              255, 190, 80, bombs > 0 ? 0.9f : 0.35f);
-    draw_text_c(66, 282, "HULL", 1, 120, 255, 180);
+    draw_text_c(66, 282, "HULL", 2, 120, 255, 180);
     snprintf(buf, sizeof(buf), "BOMBS %d TAP!", bombs);
-    draw_text_c(288, 282, buf, 1, bombs > 0 ? 255 : 150, bombs > 0 ? 210 : 120, 120);
+    draw_text_c(288, 282, buf, 2, bombs > 0 ? 255 : 150, bombs > 0 ? 210 : 120, 120);
     for (int i = 0; i < 5; i++) { // bomb pips bottom center
         float bx = 180 + (i - 2) * 22;
         if (i < bombs) { disc(bx, 338, 7, C(255, 180, 60)); disc(bx - 2, 336, 2.5f, C(255, 255, 230)); }
@@ -1553,7 +1563,7 @@ static void draw_hud(float t) {
                  spread_t > 0 ? " +SPREAD" : "", rapid_t > 0 ? " +RAPID" : "",
                  wingman_t > 0 ? " +WING" : "", magnet_t > 0 ? " +MAG" : "",
                  slowmo_pu_t > 0 ? " +SLOW" : "");
-        draw_text_c(180, 312, buf, 1, 140, 255, 190);
+        draw_text_c(180, 312, buf, 2, 140, 255, 190);
         if (gun_t > 0) rect(130, 324, (int)(100 * clampf(gun_t / 14.0f, 0, 1)), 4, C(140, 255, 190));
     }
     // threat arrows: enemies closing on ring, at their angle on rim
@@ -1569,7 +1579,7 @@ static void draw_hud(float t) {
     }
     if (boss_active) {
         snprintf(buf, sizeof(buf), "CORE %d%%", boss_hp_max ? boss_hp * 100 / boss_hp_max : 0);
-        draw_text_c(180, 82, buf, 1, boss_phase ? 255 : 255, boss_phase ? 90 : 170, 90);
+        draw_text_c(180, 82, buf, 2, boss_phase ? 255 : 255, boss_phase ? 90 : 170, 90);
     }
     if (health <= 25 && state == ST_PLAY && ((int)(t * 3) & 1))
         draw_text_c(180, 296, "HULL CRITICAL", 2, 255, 80, 70);
@@ -1604,7 +1614,7 @@ static void draw_settings(void) {
     rect(253, 218, 2, 30, C(90, 200, 255));
     draw_text_c(180, 223, "LAUNCHER", 3, 180, 240, 255);
     draw_text_c(180, 260, "CLOSE", 3, 255, 224, 120);
-    draw_text_c(180, 290, "KNOB = VOLUME", 1, 140, 180, 220);
+    draw_text_c(180, 290, "KNOB = VOLUME", 2, 140, 180, 220);
 }
 static int unl_sel, unl_arm; static float unl_arm_t;
 static void draw_unlocks(float t) {
@@ -1612,7 +1622,7 @@ static void draw_unlocks(float t) {
     char buf[48];
     draw_text_c(180, 44, "UNLOCKS", 3, 255, 224, 120);
     snprintf(buf, sizeof(buf), "BANK %d PTS  %d/%d OWNED", bank_points, unlocks_owned(), UN_COUNT);
-    draw_text_c(180, 72, buf, 1, 200, 240, 255);
+    draw_text_c(180, 72, buf, 2, 200, 240, 255);
     for (int row = 0; row < 7; row++) {
         int idx = unl_sel - 3 + row;
         if (idx < 0 || idx >= UN_COUNT) continue;
@@ -1627,7 +1637,7 @@ static void draw_unlocks(float t) {
         if (owned) {
             const char *st = "OWNED";
             if (idx >= UN_SKIN_GOLD) st = skin_id == idx - UN_SKIN_GOLD + 1 ? "EQUIPPED" : "TAP EQUIP";
-            draw_text_c(262, y + 2, st, 1, 140, 255, 170);
+            draw_text_c(262, y + 2, st, 2, 140, 255, 170);
         } else {
             snprintf(buf, sizeof(buf), "%d", UN_COST[idx]);
             draw_text_c(262, y + 2, buf, 2, afford ? 255 : 255, afford ? 224 : 110, afford ? 120 : 110);
@@ -1648,11 +1658,11 @@ static void render_ui(float t) {
         // progression summary: level / bank / unlocks / next cost
         snprintf(buf, sizeof(buf), "LEVEL %d/10  BANK %d  UNLOCKS %d/%d",
                  unlocked_level, bank_points, unlocks_owned(), UN_COUNT);
-        draw_text_c(180, 80, buf, 1, 255, 224, 150);
+        draw_text_c(180, 80, buf, 2, 255, 224, 150);
         int nc = next_unlock_cost();
         if (nc >= 0) {
             snprintf(buf, sizeof(buf), "NEXT UNLOCK %d PTS", nc);
-            draw_text_c(180, 94, buf, 1, 170, 220, 255);
+            draw_text_c(180, 94, buf, 2, 170, 220, 255);
         }
         // level select (knob scroll) + unlocks button
         if (sel_level > 10) snprintf(buf, sizeof(buf), "< ENDLESS >");
@@ -1660,7 +1670,7 @@ static void render_ui(float t) {
         draw_text_c(180, 112, buf, 2, 190, 255, 220);
         if (sel_level <= 10 && level_best[sel_level] > 0) {
             snprintf(buf, sizeof(buf), "BEST %d", level_best[sel_level]);
-            draw_text_c(180, 132, buf, 1, 200, 200, 160);
+            draw_text_c(180, 132, buf, 2, 200, 200, 160);
         }
         rect(118, 146, 124, 30, C(50, 38, 10));
         rect(118, 146, 124, 2, C(255, 200, 80));
@@ -1691,15 +1701,15 @@ static void render_ui(float t) {
         draw_text_c(180, 184, buf, 2, 170, 210, 255);
         snprintf(buf, sizeof(buf), "+%d PTS BANKED  BANK %d", score, bank_points);
         { char b2[48]; snprintf(b2, sizeof(b2), "GRAZES %d  ELITES %d", grazes, elites_killed);
-          draw_text_c(180, 190, b2, 1, 170, 240, 220); }
-        draw_text_c(180, 202, buf, 1, 255, 224, 150);
+          draw_text_c(180, 190, b2, 2, 170, 240, 220); }
+        draw_text_c(180, 202, buf, 2, 255, 224, 150);
         {
             int nc2 = next_unlock_cost();
             if (nc2 >= 0 && bank_points >= nc2)
-                draw_text_c(180, 216, "NEW UNLOCK AVAILABLE!", 1, 140, 255, 170);
+                draw_text_c(180, 216, "NEW UNLOCK AVAILABLE!", 2, 140, 255, 170);
         }
         if (state == ST_INITIALS) {
-            draw_text_c(180, 228, "NEW HI! KNOB + TOUCH", 1, 255, 224, 120);
+            draw_text_c(180, 228, "NEW HI! KNOB + TOUCH", 2, 255, 224, 120);
             for (int i = 0; i < 3; i++) {
                 char s[2] = {initials[i], 0};
                 int sel = i == init_pos;
