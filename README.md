@@ -1,108 +1,116 @@
-# The Dial Orcade
+<div align="center">
 
-An 8-slot arcade for the Guition JC3636F118C — an ESP32-S31 puck with a 1.8" round 360x360 IPS display, capacitive touch, DRV2605L haptics, and one big CNC rotary knob. No buttons. Just a dial.
+# 🕹️ THE DIAL ORCADE 🎡
 
-Built by Oregon Radio Company LLC. Every game is native ESP-IDF firmware, flashed into its own OTA slot, launched from a carousel menu. Twist to select, tap to launch.
+### Eight games. One knob. Zero buttons.
 
-![Launcher](screenshots/knob-launcher.png)
+*Twist it. Tap it. Try not to get busted in Dialami City.*
 
-## The Games
+<img src="screenshots/knob-launcher.png" width="360" alt="The Dial Orcade launcher">
 
-| Slot | Game | What it is | Device fps (measured 2026-12-26) |
+**A full arcade that lives in a round ESP32-S31 puck.**
+
+Built by **Oregon Radio Company LLC** in Oregon, where the radios are real and the spaghetti is deeply uncanny.
+
+</div>
+
+---
+
+## 🎰 Pick your poison
+
+Turn the knob to spin the carousel. Tap the screen to launch. Hold touch at power on to escape back to the launcher from any game. That is the whole manual. The rest is glory.
+
+| | Game | The pitch | Measured fps |
 |---|---|---|---|
-| 1 | ElfOffRoad | Pine-trail driving, 4 biomes. Knob steers, touch brake/boost/drift, Bluetooth audio. | 60–66 title |
-| 2 | RINGWARDEN | Circular arena shooter. Auto-fire, tap = bomb, 10 levels, unlocks. | 60–62 |
-| 3 | SIGNAL HUNTER | Spectrum/waterfall hidden-transmitter hunt. Real RTL-SDR dongle support via esp-rtl-sdr. | 54–55 title |
-| 4 | VAULTBREAKER | Safe-cracking by knob feel. 8 vaults, tumblers, guard patrol. | 55–56 title |
-| 5 | RINGBREAK | 360-degree Breakout. Jeweled brick rings, realism-baked materials, 13 levels. | 59–62 title |
-| 6 | TUBEFALL | Tube flight dodging lasers and obstacles. Boost/phase, brake slow-mo. | 57–66 title |
-| 7 | SPAGHETTI SMITH | Twirl the knob, tap to bite. Photoreal uncanny-valley face. | 60 gameplay |
-| 8 | Grand Theft Dial | True 3D open-world driving in Dialami City. | 58–62 title |
+| <img src="screenshots/elfoffroad-title-v2.png" width="170"> | **🌲 ElfOffRoad** | Pine trail driving with a cart, an elf, and questionable braking. Four biomes, ghost pace cart, drift boost, Bluetooth audio. | 60 to 66 |
+| <img src="screenshots/ringwarden-title.png" width="170"> | **🛡️ RINGWARDEN** | You ride the ring. Things spiral out of the core. Auto fire is on, tap drops a bomb, ten levels of escalating bad decisions. | 60 to 62 |
+| <img src="screenshots/signal-hunter-title.png" width="170"> | **📡 SIGNAL HUNTER** | Hunt hidden transmitters on a live spectrum and waterfall. Plug in a real RTL-SDR dongle and hunt actual RF. | 54 to 55 title |
+| <img src="screenshots/vaultbreaker-title.png" width="170"> | **🔐 VAULTBREAKER** | Crack safes by feel. Clicks sharpen, haptics thump, the guard is doing patrols, and the Orc Mint is waiting. | 55 to 56 title |
+| <img src="screenshots/ringbreak-title.png" width="170"> | **💎 RINGBREAK** | Breakout, but the bricks form jeweled rings around a boss core and your paddle orbits the rim. | 59 to 62 |
+| <img src="screenshots/tubefall-title.png" width="170"> | **🌀 TUBEFALL** | Fall through a neon tube full of laser gates, hunter drones, and gaps that are exactly ship sized. | 57 to 66 |
+| <img src="screenshots/spaghetti-title.png" width="170"> | **🍝 SPAGHETTI SMITH** | Twirl the knob to wind the fork. Tap to bite. The face gets more uncanny the better you play. We are sorry. We are not sorry. | 60 gameplay |
+| <img src="screenshots/grand-theft-dial-title.png" width="170"> | **🚗 Grand Theft Dial** | True 3D open world driving in Dialami City. Missions, traffic, pedestrians, cops, roadblocks, radio. | 58 to 62 |
 
-fps are device STATS from title attract unless noted; in-play feel is the real test. SIGNAL HUNTER and VAULTBREAKER titles are the current perf laggards.
+fps numbers are device STATS measured on the real puck on 2026-12-26, title attract unless noted. Signal Hunter and Vaultbreaker titles are the current perf laggards. We know. They know.
 
-### ElfOffRoad
-![ElfOffRoad title](screenshots/elfoffroad-title-v2.png)
-![ElfOffRoad race](screenshots/elfoffroad-race-v2.png)
+---
 
-10-improvement pass: 4 trails/biomes (Pine Ridge, Sunset Canyon, Snowcap Pass, Moonlit Mud) with per-trail bests; checkpoint splits vs best pace; combo scoring; Golden Cone / Shield Leaf / Magnet powerups; ghost pace cart; drift boost (hold DRF, release); weather and lighting per biome (dust, snow, rain, headlights); persistent XP/levels and cart color unlocks; accessibility steering presets; adaptive quality + clearer HUD.
+## 🏆 The house rules
 
-### RINGWARDEN
-![RINGWARDEN](screenshots/ringwarden-gameplay.png)
-![RINGWARDEN boss](screenshots/ringwarden-boss.png)
+Most games run the same loop, because it works:
 
-10-improvement pass: sniper enemy (aim telegraph, L6+); carrier enemy spawning darts (L7+); elite gold variants (3x HP, 4x score); Nova Burst gun; graze bonus; combo milestones alternating +bomb/+repair; boss enrage under 35% HP; wave modifiers SURGE/GRAVITY/BOUNTY; threat HUD (rim arrows, wave arc, CORE %); dynamic audio pitch ladder.
+**Levels → points bank (even when you die) → unlocks → stronger runs → deeper levels.**
 
-### SIGNAL HUNTER
-![Signal Hunter](screenshots/signal-hunter-gameplay.png)
-![Signal Hunter card](screenshots/signal-hunter-card.png)
+Your bank, unlocks, bests, and settings live in NVS and survive reflashing a game slot. Settings are shared across the Orcade, so volume and brightness follow you from safe cracking to spaghetti.
 
-10-improvement pass: perf 30→54–55fps title (annular glow, solid panels, 30Hz spectrum); peak-hold trace; span edge labels; lock hints HUD; DMR + LoRa signal types; NOAA WX + GMRS bands (8 total); title band select; S/A/B/C decode card grades with scrollable intel log; hunter rank + combo + decode time bonus; squelch ducking + dongle MSPS/drop diagnostics. Real-dongle RF path is built on esp-rtl-sdr; powered-hub dongle bench test still pending.
+## ✨ Eighty improvements later
 
-### VAULTBREAKER
-![Vaultbreaker](screenshots/vaultbreaker-dial.png)
-![Vault open](screenshots/vaultbreaker-open.png)
+Every game got a 10 improvement pass. Highlights from the pile:
 
-10-improvement pass: 2 new vaults (Diamond Exchange, The Orc Mint — 8 total); per-vault traits (decoy clicks, laser grid, blackout dial, patrols...); guard patrol AI with calm/alert/sweep/hunting states; persistent bank + mastery stars; 1–3 star loot rating + gem bonuses; consolation banking on failure; tool upgrades/synergy (stethoscope meter, X-ray marks decoys); graduated 5-level haptics; per-vault accents/laser grid/HUD; guard heartbeat + coin-cascade jack audio.
+- 🌲 **ElfOffRoad:** 4 trails and biomes, checkpoint splits against your best pace, ghost cart, drift boost, weather, XP and cart colors, accessibility steering presets.
+- 🛡️ **RINGWARDEN:** sniper and carrier enemies, elite gold variants, Nova Burst gun, graze bonus, boss enrage phase, SURGE / GRAVITY / BOUNTY wave modifiers.
+- 📡 **SIGNAL HUNTER:** peak hold trace, lock hints, DMR and LoRa signals, NOAA WX and GMRS bands, S/A/B/C decode card grades, hunter ranks.
+- 🔐 **VAULTBREAKER:** 8 vaults with traits like laser grids and blackout dials, guard patrol AI, mastery stars, tool synergy, graduated haptics.
+- 💎 **RINGBREAK:** levels 11 to 13, core boss shield phases, NOVA and STAR x2 powerups, perfect clear bonuses.
+- 🌀 **TUBEFALL:** hunter drone, combo multiplier to x2, ORB RAIN and OVERDRIVE sector events, NOVA BOMB, near miss tiers up to HAIRBREADTH.
+- 🍝 **SPAGHETTI SMITH:** twirl rhythm meter, fever combo, noodle spring physics, golden meatballs, Parmesan Snow unlock. Yes, really.
+- 🚗 **Grand Theft Dial:** speed camera, traffic brake lights and turn signals, pedestrian dodge animation, cop roadblocks at 3 stars, near miss combo to x4.
 
-### RINGBREAK
-![Ringbreak](screenshots/ringbreak-gameplay.png)
-![Ringbreak explosion](screenshots/ringbreak-explosion.png)
+<div align="center">
+<img src="screenshots/ringwarden-gameplay.png" width="220" alt="Ringwarden gameplay">
+<img src="screenshots/grand-theft-dial-city.png" width="220" alt="Dialami City">
+<img src="screenshots/spaghetti-uncanny.png" width="220" alt="It gets uncanny">
+</div>
 
-10-improvement pass: perf to 59–62fps (trig/grade LUTs, quality shedding); levels 11–13 (Prism Revenge, Void Cathedral, Infinite Orc); core boss shield phases at 66%/33% HP; NOVA powerup; STAR x2 score powerup; weighted drops with pity ramp; anti-stall ball physics; perfect-clear bonus; effect timer HUD + core HP bar; combo pitch audio + rotating title tips.
+---
 
-### TUBEFALL
-![Tubefall](screenshots/tubefall-lasergate.png)
-![Tubefall gameplay](screenshots/tubefall-gameplay.png)
+## 🎛️ Controls, and the knob plot twist
 
-10-improvement pass: hunter drone obstacle that seeks your angle; combo streak multiplier to x2; sector events ORB RAIN / OVERDRIVE; engine trail + FOV speed streaks; NOVA BOMB powerup; near-miss tiers (NEAR MISS/THREADED/HAIRBREADTH); next-gap guide arrow + combo/speed HUD; title unlock progress and sector dots; combo audio ladder + low-hull heartbeat; spawn-director fairness cap.
+- **Knob:** steer, aim, tune, twirl, crack, orbit. It depends on the game, it always makes sense in your hand.
+- **Touch:** tap to launch, bomb, bite, boost, or brake. Zones are rim expanded because fingers are not precision instruments.
+- **Haptics:** detent ticks, gate thumps, near miss buzzes. The puck talks back.
 
-### SPAGHETTI SMITH
-![Spaghetti Smith](screenshots/spaghetti-gameplay.png)
-![Spaghetti uncanny](screenshots/spaghetti-uncanny.png)
+**The knob is not quadrature.** This cost us an evening and Erik's patience. Raw edge capture proved it is a direction switch encoder: one pin pulses repeatedly per direction, and pulse order encodes direction. A quadrature decoder invents steps, so the ship jumped ahead and occasionally spun backwards. The shared `knob_controls` module samples at 1kHz, debounces 1.5ms stable, emits only on clean pulses, and derives velocity from detent intervals. Host replay of captured spins: monotonic, zero spurious reversals. Science.
 
-10-improvement pass: twirl rhythm meter (+25% points); fever combo at 6+; EARLY!/LATE! bite judging; noodle spring physics; golden/spicy/garlic-bread meatball varieties; endless plate modifiers (SLIPPERY/HEAVY/SPICY); 3 new unlocks (Parmesan Snow, Fancy Napkin, Metronome); gaze glints follow the fork + sweat drops; combo-reactive mandolin/slurp audio; MESS/HEAT labels, rhythm bar, chef rank on title.
+Touch is interrupt timestamped with a first contact tap and a 100ms release latch. The CST816S has no sensitivity register, so responsiveness comes from polling, interrupt handling, latch, and zone design.
 
-### Grand Theft Dial
-![Grand Theft Dial city](screenshots/grand-theft-dial-city.png)
-![Grand Theft Dial chase](screenshots/grand-theft-dial-chase.png)
+---
 
-10-improvement pass: perf 44–56→58–62fps (frustum culling, adaptive draw distance, half-res minimap); speed camera pullback; traffic brake lights + turn signals; pedestrian dodge animation + rain umbrellas; cop intercept courses + 3-star roadblocks; mission time/streak bonuses; near-miss combo to x4; city detail (awnings, roof AC, crosswalks); mission edge arrow + speed-zoom minimap + garage stat bars; radio idents, engine load pitch, steering smoothing.
+## 🔩 The hardware (hard won facts)
 
-## Hardware notes (the hard-won kind)
+- **Guition JC3636F118C-I-YR1** puck: ESP32-S31NRV16, 16MB flash and PSRAM, 1.8 inch round 360x360 IPS display (ST77916, QSPI), CST816 touch, CNC rotary knob, DRV2605L haptics, Wi-Fi 6, Bluetooth 5.4, microSD.
+- **No buttons.** Just a power switch. Everything is knob and touch, which is the entire point.
+- **No built in speaker.** The PCM5100A is a line level DAC feeding the 3.5mm jack only. GPIO50 is its soft mute, not an amp enable, no matter what vendor board definitions claim. Audio paths are the jack and Bluetooth A2DP. The only onboard sounder is a GPIO44 buzzer.
+- **The IMU is depopulated by design** on this variant. The schematic literally says the chip ships without installation. The F318 variant is the one with speaker, IMU, and LED ring.
+- QSPI at 80MHz pushes a full 360x360 frame in about 8ms. Games hit their frame rates with baked PSRAM layers, sprites, and a strict no expensive math in the hot loop rule.
 
-- Guition JC3636F118C-I-YR1, ESP32-S31NRV16, 16MB flash/PSRAM, ST77916 QSPI display, CST816 touch.
-- **The knob is not quadrature.** Raw edge capture proved it is a direction-switch encoder: one pin pulses repeatedly per direction, order encodes direction. Quadrature decoding invents steps — jumps ahead and occasional backwards spins. The shared `knob_controls` module samples at 1kHz, debounces 1.5ms stable, emits only on clean debounced pulses, and derives velocity from detent intervals. Host replay of captured spins: monotonic, zero spurious reversals.
-- **Touch** is interrupt-timestamped, first-contact tap, 100ms release latch, rim-expanded zones. The CST816S has no sensitivity register; responsiveness comes from polling/INT/latch/zones.
-- **No built-in speaker.** The PCM5100A is a line-level DAC feeding the 3.5mm jack only; GPIO50 is its soft-mute, not an amp enable. Audio paths are jack and Bluetooth A2DP. The only onboard sounder is a GPIO44 buzzer.
-- **The QMI8658C IMU is depopulated by design** on this variant ("chip shipment without installation" in the schematic). The F318 variant is the one with speaker/IMU/LED ring.
-- QSPI at 80MHz pushes a full 360x360 frame in ~8ms. Games target 60fps with baked PSRAM layers/sprites and no expensive math in the hot loop.
+---
 
-## Partition map
+## 🗂️ Partition map
 
-8 game slots x 1.5MB, launcher in factory, saves in NVS (offset preserved across repartitioning):
+The launcher lives in the factory slot. Each game gets its own 1.5MB OTA slot. Saves sit in NVS at an offset that never moved, even when we went from 6 slots to 8.
 
-| Partition | Offset | Size |
-|---|---|---|
-| nvs | 0x9000 | 24KB |
-| phy_init | 0xf000 | 4KB |
-| otadata | 0x10000 | 8KB |
-| factory (launcher) | 0x20000 | 1MB |
-| ota_0 ElfOffRoad | 0x120000 | 1.5MB |
-| ota_1 RINGWARDEN | 0x2A0000 | 1.5MB |
-| ota_2 SIGNAL HUNTER | 0x420000 | 1.5MB |
-| ota_3 VAULTBREAKER | 0x5A0000 | 1.5MB |
-| ota_4 RINGBREAK | 0x720000 | 1.5MB |
-| ota_5 TUBEFALL | 0x8A0000 | 1.5MB |
-| ota_6 SPAGHETTI SMITH | 0xA20000 | 1.5MB |
-| ota_7 Grand Theft Dial | 0xBA0000 | 1.5MB |
-| assets | 0xD20000 | ~2.875MB |
+| Partition | Offset | Size | Resident |
+|---|---|---|---|
+| nvs | 0x9000 | 24KB | saves and settings |
+| phy_init | 0xf000 | 4KB | radio calibration |
+| otadata | 0x10000 | 8KB | boot selection |
+| factory | 0x20000 | 1MB | THE DIAL ORCADE launcher |
+| ota_0 | 0x120000 | 1.5MB | ElfOffRoad |
+| ota_1 | 0x2A0000 | 1.5MB | RINGWARDEN |
+| ota_2 | 0x420000 | 1.5MB | SIGNAL HUNTER |
+| ota_3 | 0x5A0000 | 1.5MB | VAULTBREAKER |
+| ota_4 | 0x720000 | 1.5MB | RINGBREAK |
+| ota_5 | 0x8A0000 | 1.5MB | TUBEFALL |
+| ota_6 | 0xA20000 | 1.5MB | SPAGHETTI SMITH |
+| ota_7 | 0xBA0000 | 1.5MB | Grand Theft Dial |
+| assets | 0xD20000 | about 2.875MB | spare room |
 
-Touch held at power-on returns to the launcher from any game. Games mark their OTA image valid at title and share knob settings via NVS.
+---
 
-## Build / flash
+## 🛠️ Build and flash
 
-ESP-IDF (v6.1 used here), target `esp32s31`:
+You need ESP-IDF (v6.1 used here) and a JC3636F118C puck.
 
 ```
 idf.py set-target esp32s31
@@ -110,16 +118,24 @@ idf.py build
 esptool.py --chip esp32s31 -p COMx -b 230400 write_flash <slot_offset> build/<game>.bin
 ```
 
-Note: 460800 baud flashing was unreliable on this unit; 230400 works. Verify the chip MAC before writing — other ESP32-S31 boards on the bench are not the dial.
+Field notes that will save you an evening:
 
-## Progression
+- **230400 baud works.** 460800 was unreliable on this unit and disconnected mid write.
+- **Verify the chip MAC before writing.** Other ESP32-S31 boards on the bench are not the dial. Ask us how we know.
+- **Flashing overwrites the factory firmware.** There is no public factory image for this puck. Back yours up first if you want a way back.
+- Games mark their OTA image valid at title. Touch held at power on returns to the launcher.
+- SIGNAL HUNTER real RF mode wants a powered USB OTG hub or Y cable for the dongle. Puck VBUS current for a 250 to 350mA dongle is unproven, and the powered hub bench test is still pending.
 
-Most games share one loop: levels -> points bank (even on death) -> unlocks -> stronger runs -> deeper levels.
+---
 
-## License
+## 📻 Credits and license
 
-AGPL-3.0. SIGNAL HUNTER includes esp-rtl-sdr (AGPL-3.0) for RTL-SDR dongle support.
+**Oregon Radio Company LLC** builds radio firmware, SDR software, and edge AI RF tools in Oregon. The Dial Orcade is what happens when the radio people get a knob with a screen on it.
 
-## Credits
+SIGNAL HUNTER includes [esp-rtl-sdr](games/signal-hunter/proj/components/esp_rtl_sdr) for RTL-SDR dongle support, which is AGPL-3.0. This repo is **AGPL-3.0**. See [LICENSE](LICENSE).
 
-Oregon Radio Company LLC — radio firmware, SDR software, and now a dial arcade.
+<div align="center">
+
+**Insert coin. Twist knob. Become legend.** 🕹️
+
+</div>
