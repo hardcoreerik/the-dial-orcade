@@ -108,7 +108,19 @@ The launcher lives in the factory slot. Each game gets its own 1.5MB OTA slot. S
 
 ---
 
-## 🛠️ Build and flash
+## 🚀 Easy install (any computer)
+
+Grab `install.py` from the [v1.0 release](https://github.com/hardcoreerik/the-dial-orcade/releases/tag/v1.0), plug in the puck, and run it. Windows, macOS, and Linux all work. Python 3 is the only requirement, and the script offers to pip install esptool if it is missing.
+
+```
+python install.py              # find the puck, confirm, flash everything
+python install.py --dry-run    # print the plan, touch nothing
+python install.py --port COM19 # explicit port (Windows example)
+```
+
+Double click friendly wrappers are included too: `install.bat` on Windows, `./install.sh` on macOS and Linux. The installer verifies the chip and shows its MAC, checks SHA256 hashes, and makes you type FLASH before writing a single byte. Missing .bin files download from the release automatically.
+
+## 🛠️ Build and flash (from source)
 
 You need ESP-IDF (v6.1 used here) and a JC3636F118C puck.
 
